@@ -71,9 +71,10 @@ def save_call(
     """Insert the call, its segments and insights in one transaction; returns the new call id."""
     with conn.transaction():
         call_id = conn.execute(
-            "INSERT INTO calls (org_id, external_id, source, duration_s, summary, talk_share)"
-            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-            (org_id, report.call_id, source, report.duration_s, report.summary, Jsonb(report.talk_share)),
+            "INSERT INTO calls (org_id, external_id, source, duration_s, summary, talk_share, stats)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (org_id, report.call_id, source, report.duration_s, report.summary, Jsonb(report.talk_share),
+             Jsonb(report.stats)),
         ).fetchone()["id"]
         _insert_results(conn, call_id, transcript, report)
     return call_id
@@ -155,8 +156,20 @@ def trends(conn: psycopg.Connection, org_id: UUID, days: int) -> dict[str, Any]:
         " GROUP BY c.id HAVING count(*) FILTER (WHERE i.severity IN ('high', 'medium')) > 0"
         " ORDER BY high_count DESC, medium_count DESC, c.created_at DESC LIMIT 10", window[1],
     ).fetchall()
+    # Calls analyzed before scoring existed have no stats until re-analyzed; they are left out here.
+    reps = conn.execute(
+        "SELECT c.stats->>'rep' AS rep, count(*) AS calls, round(avg((c.stats->>'score')::int))::int AS score,"
+        " round(avg((c.stats->>'talk_share')::float)::numeric, 3)::float AS talk_share,"
+        " round(avg((c.stats->>'longest_monologue_s')::float))::int AS longest_monologue_s,"
+        " round(avg((c.stats->>'questions')::float)::numeric, 1)::float AS questions"
+        f" FROM calls c WHERE {window[0]} AND c.stats ? 'score'"
+        " GROUP BY rep ORDER BY score DESC, rep", window[1],
+    ).fetchall()
+    totals["avg_score"] = (
+        round(sum(r["score"] * r["calls"] for r in reps) / sum(r["calls"] for r in reps)) if reps else None
+    )
     return {"days": days, "totals": totals, "kinds": kinds, "competitors": competitors,
-            "weekly": weekly, "needs_attention": attention}
+            "weekly": weekly, "needs_attention": attention, "reps": reps}
 
 
 def access_overview(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any]:
@@ -245,9 +258,9 @@ def complete_job(conn: psycopg.Connection, call_id: UUID, transcript: Transcript
                  rep_speaker: str | None = None) -> None:
     with conn.transaction():
         conn.execute(
-            "UPDATE calls SET status = 'done', duration_s = %s, summary = %s, talk_share = %s, rep_speaker = %s"
-            " WHERE id = %s",
-            (report.duration_s, report.summary, Jsonb(report.talk_share), rep_speaker, call_id),
+            "UPDATE calls SET status = 'done', duration_s = %s, summary = %s, talk_share = %s, rep_speaker = %s,"
+            " stats = %s WHERE id = %s",
+            (report.duration_s, report.summary, Jsonb(report.talk_share), rep_speaker, Jsonb(report.stats), call_id),
         )
         # A stale claim can be retried while the first worker still finishes; last write wins.
         conn.execute("DELETE FROM segments WHERE call_id = %s", (call_id,))
@@ -275,8 +288,8 @@ def replace_analysis(
     """Store a fresh analysis (and possibly renamed speakers) for an existing call, atomically."""
     with conn.transaction():
         conn.execute(
-            "UPDATE calls SET summary = %s, talk_share = %s, duration_s = %s, rep_speaker = %s WHERE id = %s",
-            (report.summary, Jsonb(report.talk_share), report.duration_s, rep_speaker, call_id),
+            "UPDATE calls SET summary = %s, talk_share = %s, duration_s = %s, rep_speaker = %s, stats = %s WHERE id = %s",
+            (report.summary, Jsonb(report.talk_share), report.duration_s, rep_speaker, Jsonb(report.stats), call_id),
         )
         conn.execute("DELETE FROM segments WHERE call_id = %s", (call_id,))
         conn.execute("DELETE FROM insights WHERE call_id = %s", (call_id,))
@@ -417,7 +430,7 @@ def list_calls(
     where, params = _call_filters(org_id, query, status)
     return conn.execute(
         "SELECT c.id, c.external_id, c.source, c.status, c.duration_s, c.created_at,"
-        " count(i.*) AS insight_count,"
+        " (c.stats->>'score')::int AS score, count(i.*) AS insight_count,"
         " count(i.*) FILTER (WHERE i.severity = 'high') AS high_count,"
         " count(i.*) FILTER (WHERE i.severity = 'medium') AS medium_count"
         " FROM calls c LEFT JOIN insights i ON i.call_id = c.id"
@@ -430,8 +443,8 @@ def list_calls(
 def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str, Any] | None:
     """The stored call in the same shape as CallReport.to_dict(), plus id, timestamps and segments."""
     call = conn.execute(
-        "SELECT id, external_id, source, status, error, duration_s, summary, talk_share, created_at, rep_speaker,"
-        " recording_key IS NOT NULL AS has_recording"
+        "SELECT id, external_id, source, status, error, duration_s, summary, talk_share, stats, created_at,"
+        " rep_speaker, recording_key IS NOT NULL AS has_recording"
         " FROM calls WHERE id = %s AND org_id = %s",
         (call_id, org_id),
     ).fetchone()
@@ -457,6 +470,7 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "speakers": list(dict.fromkeys(s["speaker"] for s in segments)),
         "talk_share": call["talk_share"],
         "summary": call["summary"],
+        "stats": call["stats"],
         "insights": insights,
         "segments": segments,
     }

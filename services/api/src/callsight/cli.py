@@ -17,6 +17,14 @@ def format_report(report: CallReport) -> str:
     lines = [
         f"Call {report.call_id}: {len(report.speakers)} speakers, ~{format_timestamp(report.duration_s)}",
         f"Talk share: {share}",
+    ]
+    st = report.stats
+    if st:
+        lines.append(
+            f"Score: {st['score']}/100 ({st['rep']}: longest monologue {st['longest_monologue_s']}s,"
+            f" {st['questions']} questions, {st['switches_per_min']} switches/min)"
+        )
+    lines += [
         "",
         f"Summary: {report.summary}",
         "",

@@ -9,6 +9,7 @@ from typing import Sequence
 from .interfaces import LLM, Analyzer
 from .models import CallReport, Insight, Transcript, format_timestamp
 from .registry import create
+from .scorecard import scorecard
 
 log = logging.getLogger(__name__)
 
@@ -123,4 +124,5 @@ def analyze(
         talk_share=transcript.talk_share(),
         summary=summary,
         insights=insights,
+        stats=scorecard(transcript, rep, insights),
     )
