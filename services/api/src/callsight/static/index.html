@@ -454,17 +454,17 @@ async function showCalls() {
   async function loadCalls() {
     clearTimeout(pollTimer);
     thead.replaceChildren(el("tr", {}, el("th", {}, "Call"), el("th", {}, "Status"), el("th", { class: "hide-sm" }, "Length"),
-      el("th", {}, "Insights"), el("th", { class: "hide-sm" }, "Added")));
+      el("th", {}, "Insights"), el("th", { class: "hide-sm" }, "Score"), el("th", { class: "hide-sm" }, "Added")));
     const params = new URLSearchParams({ limit: "200" });
     if (search.value.trim()) params.set("q", search.value.trim());
     if (statusFilter.value) params.set("status", statusFilter.value);
     let calls;
     try { calls = await api(`/v1/calls?${params}`); }
-    catch (e) { if (!handle(e)) tbody.replaceChildren(el("tr", {}, el("td", { colspan: 5, class: "error" }, e.message))); return; }
+    catch (e) { if (!handle(e)) tbody.replaceChildren(el("tr", {}, el("td", { colspan: 6, class: "error" }, e.message))); return; }
     const filtered = search.value.trim() || statusFilter.value;
     count.textContent = filtered ? `${calls.length} matching` : `${calls.length} total`;
     if (!calls.length) {
-      tbody.replaceChildren(el("tr", {}, el("td", { colspan: 5, class: "empty" },
+      tbody.replaceChildren(el("tr", {}, el("td", { colspan: 6, class: "empty" },
         filtered ? "No calls match." : "No calls yet. Add one to see its insights.")));
       if (!filtered && addSlot.childElementCount === 0) toggleAdd(true);
       return;
@@ -480,6 +480,7 @@ async function showCalls() {
         el("td", {}, statusTag(c.status)),
         el("td", { class: "hide-sm" }, c.duration_s == null ? "–" : fmtTime(c.duration_s)),
         el("td", {}, insights),
+        el("td", { class: "hide-sm" }, c.score == null ? "–" : String(c.score)),
         el("td", { class: "hide-sm meta" }, fmtDate(c.created_at)));
     }));
     if (calls.some(c => c.status === "queued" || c.status === "processing")) pollTimer = setTimeout(loadCalls, 4000);
@@ -562,6 +563,16 @@ async function showCall(id, line = null) {
     el("div", { class: "legend" }, ...share.map(([who, v]) =>
       el("span", {}, el("i", { style: `background:${spkVar(who)}` }), `${who} ${Math.round(v * 100)}%`)))) : null;
 
+  // Scorecard: the rubric from scorecard.py; calls analyzed before it existed have none until re-analyzed.
+  const st = call.stats;
+  const scorecard = st && st.rubric ? el("div", {},
+    el("h2", { style: "margin-top: 4px" }, `Call score ${st.score}/100`),
+    el("p", { class: "help", style: "margin: -6px 0 8px" },
+      `${st.rep}: longest monologue ${fmtTime(st.longest_monologue_s)}, ${st.questions} question${st.questions === 1 ? "" : "s"}, `
+      + `${st.switches_per_min} speaker switches a minute.`),
+    el("table", { class: "rubric" }, el("tbody", {}, ...st.rubric.map(r => el("tr", {},
+      el("td", {}, r.label), el("td", { class: "meta", style: "text-align: right; white-space: nowrap" }, `${r.points} / ${r.weight}`)))))) : null;
+
   // Speakers: rename (e.g. "Speaker 1" -> "Alex") and say who the rep is; saving re-analyzes.
   const repGuess = call.rep_speaker || speakers[0];
   const spkInputs = speakers.map((name, i) => {
@@ -609,7 +620,7 @@ async function showCall(id, line = null) {
       el("div", {},
         el("section", { class: "panel summary", "aria-label": "Summary" },
           el("h2", {}, "Summary"), el("p", {}, call.summary),
-          talk ? el("h2", { style: "margin-top: 4px" }, "Talk share") : null, talk, speakerForm),
+          talk ? el("h2", { style: "margin-top: 4px" }, "Talk share") : null, talk, scorecard, speakerForm),
         call.insights.length ? el("div", {}, ...groups) : el("p", { class: "empty" }, "No insights for this call.")),
       el("section", { class: "panel", "aria-label": "Recording and transcript" },
         audio ? el("div", { class: "player" }, audio) : null, transcript)));
@@ -696,6 +707,7 @@ async function showTrends() {
       el("span", { class: "spacer" }), period),
     el("div", { class: "tiles" },
       tile(String(n), "calls analyzed"),
+      tile(t.totals.avg_score == null ? "–" : String(t.totals.avg_score), "average call score"),
       tile(pct(t.totals.calls_without_next_step), `ended without a next step (${t.totals.calls_without_next_step})`),
       tile(pct(t.totals.calls_with_high), `had a high-severity flag (${t.totals.calls_with_high})`)),
     el("div", { class: "charts" },
@@ -703,6 +715,14 @@ async function showTrends() {
         [["Issue", r => KIND_LABEL[r.kind]], ["Calls", r => r.calls], ["Share", r => pct(r.calls)]]),
       chartCard("Competitors mentioned", "calls naming each", hbars(t.competitors, r => r.name, r => r.calls, n), t.competitors,
         [["Competitor", r => r.name], ["Calls", r => r.calls]]),
+      el("section", { class: "panel", "aria-label": "Reps" },
+        el("div", { class: "chart-head" }, el("h2", {}, "Reps"), el("span", { class: "meta" }, "averages per call, best score first")),
+        t.reps.length ? el("div", { style: "overflow-x: auto" }, el("table", {},
+          el("thead", {}, el("tr", {}, ...["Rep", "Score", "Talk", "Longest turn", "Qs"].map(h => el("th", {}, h)))),
+          el("tbody", {}, ...t.reps.map(r => el("tr", {},
+            el("td", {}, r.rep, el("span", { class: "sub" }, `${r.calls} call${r.calls === 1 ? "" : "s"}`)), el("td", {}, String(r.score)),
+            el("td", {}, `${Math.round(r.talk_share * 100)}%`), el("td", {}, fmtTime(r.longest_monologue_s)), el("td", {}, String(r.questions)))))))
+          : el("p", { class: "empty" }, "No scored calls in this period. Calls added before scoring need a re-analysis (Settings).")),
       chartCard("Calls per week", "hover a week for detail", columns(t.weekly), t.weekly,
         [["Week of", r => r.week], ["Calls", r => r.calls], ["With a high flag", r => r.calls_with_high]]),
       el("section", { class: "panel", "aria-label": "Needs attention" },

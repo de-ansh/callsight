@@ -42,6 +42,7 @@ not been validated with users yet.*
 | LLM analyzer `llm_insights` (objection types incl. authority/need, commitments, next step, sentiment shifts) with an eval harness | Working; see [evals/README.md](evals/README.md) for measured precision/recall |
 | Single sign-on (any OIDC provider), allowed email domains, admin roles (manage keys, domains and admins in the UI) | Working, tested; sign-in checked end to end in a browser against Dex, a real OIDC server |
 | Trends dashboard, bulk re-analysis, CSV export, printable summary, rule-based recap | Working, tested |
+| Rep stats and call score (talk share, longest monologue, questions, back-and-forth, next step; 0–100 rubric) on each call, per-rep averages on Trends | Working, tested; rubric targets come from common coaching guidance and have not been checked against deal outcomes |
 | Mono-recording speaker separation (pyannote, opt-in) | Working; checked on synthetic calls only, in the venv and in the Docker image (see below) |
 | Semantic search across calls ("Meaning" on the Calls page, `GET /v1/search`, opt-in) | Working, tested; checked with `mxbai-embed-large` on the 30 eval calls (see below) |
 | Telephony/meeting connectors | Not started |

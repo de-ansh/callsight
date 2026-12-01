@@ -265,9 +265,11 @@ def test_trends_count_calls_per_insight_within_the_window(monkeypatch):
     pricey = "[00:00] Alex: Hi\n[00:05] Priya: The price is too expensive. Too expensive!\n[00:09] Priya: We use Gong.\n"
     booked = "[00:00] Alex: Hi\n[00:05] Priya: The budget is tight.\n[00:09] Alex: Let's meet Monday at 4.\n"
     old = "[00:00] Alex: Hi\n[00:05] Priya: The price is way too high.\n"
-    ids = [c.post("/v1/analyze", json={"transcript": t}).json()["id"] for t in (pricey, booked, old)]
+    posted = [c.post("/v1/analyze", json={"transcript": t}).json() for t in (pricey, booked, old)]
+    ids = [p["id"] for p in posted]
     with store.connect(DB_URL) as conn, conn.transaction():
         conn.execute("UPDATE calls SET created_at = now() - interval '60 days' WHERE id = %s", (ids[2],))
+        conn.execute("UPDATE calls SET stats = NULL WHERE id = %s", (ids[1],))  # analyzed before scoring existed
 
     t = c.get("/v1/trends", params={"days": 30}).json()
     assert t["totals"]["calls"] == 2                       # the 60-day-old call is outside the window
@@ -277,6 +279,12 @@ def test_trends_count_calls_per_insight_within_the_window(monkeypatch):
     assert t["totals"]["calls_without_next_step"] == 1    # only 'booked' agreed a time
     assert sum(w["calls"] for w in t["weekly"]) == 2
     assert {r["id"] for r in t["needs_attention"]} <= set(ids[:2])
+    assert t["reps"] == [{"rep": "Alex", "calls": 1, "score": posted[0]["stats"]["score"],
+                          "talk_share": posted[0]["stats"]["talk_share"],
+                          "longest_monologue_s": posted[0]["stats"]["longest_monologue_s"], "questions": 0.0}]
+    assert t["totals"]["avg_score"] == posted[0]["stats"]["score"]
+    assert c.get(f"/v1/calls/{ids[0]}").json()["stats"] == posted[0]["stats"]
+    assert {r["id"]: r["score"] for r in c.get("/v1/calls").json()}[ids[1]] is None
     assert c.get("/v1/trends", params={"days": 90}).json()["totals"]["calls"] == 3
     assert c.get("/v1/trends", params={"days": 0}).status_code == 422
 

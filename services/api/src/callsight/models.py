@@ -79,6 +79,7 @@ class CallReport:
     talk_share: dict[str, float]
     summary: str
     insights: list[Insight]
+    stats: dict[str, Any] = field(default_factory=dict)  # rep stats and call score, see scorecard.py
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
