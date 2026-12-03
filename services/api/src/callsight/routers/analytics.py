@@ -10,7 +10,6 @@ from .. import store
 from ..auth import Principal
 from ..config import Settings
 from ..deps import database_url, require_key
-from ..providers.ollama_llm import ollama_embed
 
 router = APIRouter(prefix="/v1", tags=["analytics"])
 log = logging.getLogger("callsight.api")
@@ -23,11 +22,13 @@ def search(
     principal: Principal = Depends(require_key),
 ) -> dict:
     """Transcript lines across this organization's calls closest in meaning to `q`, best first."""
+    from .. import api as _api
+
     settings = Settings.from_env()
     if not settings.embed_model:
         raise HTTPException(status_code=503, detail="Semantic search is off: set CALLSIGHT_EMBED_MODEL")
     try:
-        vector = ollama_embed(settings.ollama_url, settings.embed_model, [q.strip()], timeout=30)[0]
+        vector = _api.ollama_embed(settings.ollama_url, settings.embed_model, [q.strip()], timeout=30)[0]
     except (OSError, ValueError, KeyError) as exc:  # urllib errors are OSErrors
         log.warning("search embedding failed: %s", exc)
         raise HTTPException(status_code=502, detail="The embedding server didn't answer; try again shortly") from exc
