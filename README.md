@@ -8,7 +8,7 @@ transcript lines that support it.
 > **Status: v0.7.0, early.** Text and audio calls, rule-based and local-LLM analysis, a web
 > UI, a webhook connector, API keys with per-organization separation, single sign-on with admin
 > roles, and an audit log all work and are tested. Speaker separation for mono recordings and
-> search by meaning are opt-in (see below). Not yet: telephony/meeting connectors. It has only
+> search by meaning are opt-in (see below). Zoom, Google Meet and HubSpot connectors are built but untested against the live services. It has only
 > been measured on synthetic calls so far. Run it behind a reverse proxy for TLS and rate
 > limiting. See the [roadmap](docs/roadmap.md).
 
@@ -43,9 +43,16 @@ not been validated with users yet.*
 | Single sign-on (any OIDC provider), allowed email domains, admin roles (manage keys, domains and admins in the UI) | Working, tested; sign-in checked end to end in a browser against Dex, a real OIDC server |
 | Trends dashboard, bulk re-analysis, CSV export, printable summary, rule-based recap | Working, tested |
 | Rep stats and call score (talk share, longest monologue, questions, back-and-forth, next step; 0–100 rubric) on each call, per-rep averages on Trends | Working, tested; rubric targets come from common coaching guidance and have not been checked against deal outcomes |
+| Follow-up email draft per call (by the LLM when configured, else from the insights) | Working, tested; the LLM draft is not evaluated |
+| Trackers: named phrase lists matched on every call, past ones included; hits on the call page and counts on Trends | Working, tested |
+| Coaching comments on transcript lines; clip links that play just a range of lines (inside your organization) | Working, tested |
+| Deals: link calls to deals, warnings (no call in 14 days, no next step, pricing or competitor on the last call) | Working, tested |
 | Mono-recording speaker separation (pyannote, opt-in) | Working; checked on synthetic calls only, in the venv and in the Docker image (see below) |
 | Semantic search across calls ("Meaning" on the Calls page, `GET /v1/search`, opt-in) | Working, tested; checked with `mxbai-embed-large` on the 30 eval calls (see below) |
-| Telephony/meeting connectors | Not started |
+| Zoom connector (signed recording webhook; imports Zoom's transcript, else the audio) | Tested against documented payload shapes only, not live Zoom. Setup: [docs/connectors.md](docs/connectors.md) |
+| Google Meet connector (each person connects Google; the worker imports Meet transcripts every few minutes) | Tested against documented API shapes only, not live Google. Needs a Workspace plan with Meet transcripts |
+| HubSpot (import deals; log each linked call's summary as a note on the deal) | Tested against documented API shapes only, not live HubSpot. Setup: [docs/connectors.md](docs/connectors.md). Salesforce not started |
+| Telephony connectors (dialers) | Not started |
 
 ## Try it (no dependencies beyond Python 3.10+)
 
@@ -108,6 +115,11 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
   2. Set `CALLSIGHT_OIDC_ISSUER`, `CALLSIGHT_OIDC_CLIENT_ID`, `CALLSIGHT_OIDC_CLIENT_SECRET`,
      `CALLSIGHT_PUBLIC_URL` and `CALLSIGHT_SECRET_KEY`.
   3. Allow your email domain: `python -m callsight.admin allow-domain --org acme --domain acme.com`.
+
+  **Sign in with Google** needs no OIDC settings: if `CALLSIGHT_GOOGLE_CLIENT_ID` and
+  `CALLSIGHT_GOOGLE_CLIENT_SECRET` are set (the Meet connector's client, see
+  [docs/connectors.md](docs/connectors.md)) and `CALLSIGHT_OIDC_ISSUER` is not, sign-in uses Google.
+  Add `<CALLSIGHT_PUBLIC_URL>/auth/callback` as a second redirect URI on that client.
 
   Only **verified** emails at an allowed domain get in. Some providers don't send
   `email_verified` by default (check Microsoft Entra ID's optional claims); callsight refuses
@@ -212,6 +224,7 @@ curl -s "localhost:8000/v1/orgs/$ORG_ID/connectors/generic/webhook" -H "X-Callsi
 
 Send `transcript` instead of `recording_url` to analyze text right away. Recording URLs must
 be https and must resolve to public addresses; the worker downloads them into storage.
+Zoom and Google Meet have their own connectors: see [docs/connectors.md](docs/connectors.md).
 New connectors implement `parse(body, headers)` and register under kind `connector`
 (see `callsight/connectors.py`).
 
@@ -232,8 +245,10 @@ services/api/src/callsight/
   connectors.py    inbound webhook connectors
   worker.py        background transcription/analysis of recordings
   evals.py         precision/recall harness (python -m callsight eval)
-  static/          the web UI (one HTML file, no build step)
-  cli.py, api.py, admin.py   front-ends
+  static/          built React web UI bundle (served at / and /assets)
+  routers/         modular FastAPI route groups (calls, deals, analytics, settings, connectors, health)
+  cli.py, api.py, admin.py, deps.py, schemas.py   CLI & HTTP API entry points
+services/web/      React + TypeScript + Vite frontend (dev server proxies /v1, /auth, /health to :8000)
 ```
 
 See [docs/architecture.md](docs/architecture.md) for the diagram and design decisions.

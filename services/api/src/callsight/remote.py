@@ -6,10 +6,11 @@ import http.client
 import ipaddress
 import socket
 import ssl
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 MAX_BYTES = 500 * 1024 * 1024
 TIMEOUT_S = 60
+MAX_REDIRECTS = 5  # Zoom's download links redirect to its file storage
 
 
 class UnsafeURL(ValueError):
@@ -46,6 +47,16 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def fetch(url: str, path: str, max_bytes: int = MAX_BYTES) -> None:
+    for _ in range(MAX_REDIRECTS + 1):
+        location = _get(url, path, max_bytes)
+        if location is None:
+            return
+        url = urljoin(url, location)  # each hop is checked again, so a redirect cannot reach an internal host
+    raise ValueError(f"recording_url redirected more than {MAX_REDIRECTS} times")
+
+
+def _get(url: str, path: str, max_bytes: int) -> str | None:
+    """Download `url` to `path`; returns the Location of a redirect instead, if that is the answer."""
     ip = check_url(url)
     parts = urlsplit(url)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
@@ -53,7 +64,9 @@ def fetch(url: str, path: str, max_bytes: int = MAX_BYTES) -> None:
     try:
         conn.request("GET", target)
         response = conn.getresponse()
-        if response.status != 200:  # redirects are not followed: they could point at an internal host
+        if response.status in (301, 302, 303, 307, 308) and response.getheader("location"):
+            return response.getheader("location")
+        if response.status != 200:
             raise ValueError(f"recording_url returned HTTP {response.status}")
         with open(path, "wb") as out:
             size = 0
@@ -64,3 +77,4 @@ def fetch(url: str, path: str, max_bytes: int = MAX_BYTES) -> None:
                 out.write(chunk)
     finally:
         conn.close()
+    return None

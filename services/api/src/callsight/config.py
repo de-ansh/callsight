@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from typing import Mapping
 
 
+GOOGLE_ISSUER = "https://accounts.google.com"
+
+
 def _csv(value: str | None) -> tuple[str, ...]:
     if not value:
         return ()
@@ -38,10 +41,19 @@ class Settings:
     analyzers: tuple[str, ...] = ()  # empty = pipeline.DEFAULT_ANALYZERS (or DEFAULT_LLM_ANALYZERS with an LLM)
     whisper_model: str = "small"  # faster-whisper size: tiny, base, small, medium, large-v3
     embed_model: str = ""  # Ollama embedding model for semantic search, e.g. mxbai-embed-large; empty = off
+    google_client_id: str = ""  # OAuth client for the Google Meet connector; empty = off (see meet.py)
+    google_client_secret: str = ""
+    meet_poll_s: int = 300  # how often the worker looks for new Meet transcripts
+    cors_origins: tuple[str, ...] = ()  # explicit allowed origins when frontend runs on a separate host/port
+    static_dir: str = ""  # override path to built frontend assets (defaults to package static/)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if env is None else env
+        google_id = env.get("CALLSIGHT_GOOGLE_CLIENT_ID", "").strip()
+        google_secret = env.get("CALLSIGHT_GOOGLE_CLIENT_SECRET", "").strip()
+        # Sign-in uses the Meet connector's Google client unless another OIDC provider is set.
+        use_google = not env.get("CALLSIGHT_OIDC_ISSUER") and bool(google_id)
         return cls(
             llm_provider=env.get("CALLSIGHT_LLM_PROVIDER", "none").strip().lower() or "none",
             ollama_url=env.get("CALLSIGHT_OLLAMA_URL", cls.ollama_url),
@@ -55,9 +67,9 @@ class Settings:
             s3_bucket=env.get("CALLSIGHT_S3_BUCKET", cls.s3_bucket),
             s3_secure=env.get("CALLSIGHT_S3_SECURE", "").strip().lower() in ("1", "true", "yes"),
             secret_key=env.get("CALLSIGHT_SECRET_KEY", ""),
-            oidc_issuer=env.get("CALLSIGHT_OIDC_ISSUER", "").rstrip("/"),
-            oidc_client_id=env.get("CALLSIGHT_OIDC_CLIENT_ID", ""),
-            oidc_client_secret=env.get("CALLSIGHT_OIDC_CLIENT_SECRET", ""),
+            oidc_issuer=GOOGLE_ISSUER if use_google else env.get("CALLSIGHT_OIDC_ISSUER", "").rstrip("/"),
+            oidc_client_id=google_id if use_google else env.get("CALLSIGHT_OIDC_CLIENT_ID", ""),
+            oidc_client_secret=google_secret if use_google else env.get("CALLSIGHT_OIDC_CLIENT_SECRET", ""),
             public_url=env.get("CALLSIGHT_PUBLIC_URL", cls.public_url).rstrip("/"),
             diarization=env.get("CALLSIGHT_DIARIZATION", "").strip().lower(),
             diarization_model=env.get("CALLSIGHT_DIARIZATION_MODEL", cls.diarization_model),
@@ -66,4 +78,9 @@ class Settings:
             analyzers=_csv(env.get("CALLSIGHT_ANALYZERS")),
             whisper_model=env.get("CALLSIGHT_WHISPER_MODEL", cls.whisper_model),
             embed_model=env.get("CALLSIGHT_EMBED_MODEL", "").strip(),
+            google_client_id=google_id,
+            google_client_secret=google_secret,
+            meet_poll_s=int(env.get("CALLSIGHT_MEET_POLL_S") or 300),
+            cors_origins=_csv(env.get("CALLSIGHT_CORS_ORIGINS")),
+            static_dir=env.get("CALLSIGHT_STATIC_DIR", "").strip(),
         )

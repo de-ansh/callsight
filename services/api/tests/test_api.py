@@ -73,3 +73,36 @@ def test_uploads_are_authenticated_before_the_body_is_read(monkeypatch):
 
     res = client.post("/v1/calls/upload", content=body(), headers={"content-type": "multipart/form-data; boundary=b"})
     assert res.status_code == 401 and read == []  # rejected without consuming the upload
+
+
+def test_ui_serves_built_react_assets():
+    import re
+
+    res = client.get("/")
+    assert res.status_code == 200
+    assert '<div id="root"></div>' in res.text
+    assets = re.findall(r'/(assets/[^"\']+)', res.text)
+    assert assets, "built index.html should reference JS/CSS assets"
+    for asset in assets:
+        asset_res = client.get(f"/{asset}")
+        assert asset_res.status_code == 200
+
+
+def test_cors_origins_setting():
+    from callsight.config import Settings
+
+    cfg = Settings.from_env({"CALLSIGHT_CORS_ORIGINS": "http://localhost:5173, https://app.example.com"})
+    assert cfg.cors_origins == ("http://localhost:5173", "https://app.example.com")
+
+
+def test_search_uses_api_ollama_embed_hook(monkeypatch, fake_principal):
+    from callsight import api
+
+    monkeypatch.setenv("CALLSIGHT_EMBED_MODEL", "fake-embed")
+
+    def fail_embed(*_args, **_kwargs):
+        raise OSError("embed server down")
+
+    monkeypatch.setattr(api, "ollama_embed", fail_embed)
+    res = client.get("/v1/search?q=budget")
+    assert res.status_code == 502

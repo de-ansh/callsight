@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import hmac
@@ -9,11 +10,17 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
+
+if TYPE_CHECKING:
+    from cryptography.fernet import Fernet
+
+    from .config import Settings
 
 log = logging.getLogger(__name__)
 KEY_PREFIX = "cs_"
@@ -212,3 +219,11 @@ def verify_recording(call_id: UUID, org_id: UUID, actor: str, expires: int, sig:
     if expires < time.time():
         return False
     return hmac.compare_digest(_link_sig(call_id, org_id, actor, expires, secret), sig)
+
+
+def cipher(settings: Settings) -> Fernet:
+    """Encrypts tokens Callsight keeps for other services (Google, HubSpot), keyed by CALLSIGHT_SECRET_KEY."""
+    from cryptography.fernet import Fernet
+
+    key = hashlib.sha256(b"callsight-stored-tokens\n" + settings.secret_key.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))

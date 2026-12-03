@@ -109,7 +109,7 @@ def webhook_env(monkeypatch):
 
     monkeypatch.setenv("CALLSIGHT_DATABASE_URL", "postgresql://unused@127.0.0.1:1/x")
     monkeypatch.setattr(store, "connect", lambda url: nullcontext(None))
-    monkeypatch.setattr(store, "org_webhook_secret", lambda conn, org_id: SECRET if org_id == FAKE_ORG else None)
+    monkeypatch.setattr(store, "connector_secret", lambda conn, org_id, name: SECRET if org_id == FAKE_ORG else None)
     monkeypatch.setattr(store, "org_competitors", lambda conn, org_id: ())
 
 
@@ -135,8 +135,114 @@ def test_one_orgs_secret_does_not_work_for_another(webhook_env, monkeypatch):
     from callsight import store
 
     other = uuid.uuid4()
-    monkeypatch.setattr(store, "org_webhook_secret", lambda conn, org_id: {FAKE_ORG: SECRET, other: "other"}[org_id])
+    monkeypatch.setattr(store, "connector_secret", lambda conn, org_id, name: {FAKE_ORG: SECRET, other: "other"}[org_id])
     assert post({"transcript": TRANSCRIPT}, org_id=other).status_code == 401
+
+
+# --- redirects ------------------------------------------------------------------------------
+
+
+def test_fetch_follows_redirects_but_checks_every_hop(monkeypatch, tmp_path):
+    seen = []
+
+    def fake_get(url, path, max_bytes):
+        seen.append(url)
+        if len(seen) == 1:
+            return "/files/a.m4a?sig=1"            # relative: resolved against the first URL
+        if len(seen) == 2:
+            return "https://127.0.0.1/internal"    # must be refused
+        remote.check_url(url)
+        return None
+
+    monkeypatch.setattr(remote, "_get", fake_get)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **k: [
+        (None, None, None, None, ("127.0.0.1" if host == "127.0.0.1" else "93.184.216.34", port))])
+    with pytest.raises(remote.UnsafeURL):
+        remote.fetch("https://zoom.us/rec/download/x?access_token=t", str(tmp_path / "a"))
+    assert seen[1] == "https://zoom.us/files/a.m4a?sig=1"
+
+
+def test_fetch_gives_up_after_too_many_redirects(monkeypatch, tmp_path):
+    monkeypatch.setattr(remote, "_get", lambda url, path, max_bytes: "/again")
+    with pytest.raises(ValueError, match="redirected more than"):
+        remote.fetch("https://zoom.us/a", str(tmp_path / "a"))
+
+
+# --- Zoom ------------------------------------------------------------------------------------
+
+from callsight.connectors import Unauthorized, ZoomWebhook  # noqa: E402
+
+ZOOM_SECRET = "zoom-secret-token"
+NOW = 1_764_600_000
+
+
+def zoom_signed(payload, secret=ZOOM_SECRET, ts=NOW):
+    body = json.dumps(payload).encode()
+    sig = "v0=" + hmac.new(secret.encode(), f"v0:{ts}:".encode() + body, hashlib.sha256).hexdigest()
+    return body, {"x-zm-signature": sig, "x-zm-request-timestamp": str(ts), "content-type": "application/json"}
+
+
+def zoom_parse(payload, **kw):
+    body, headers = zoom_signed(payload, **kw)
+    return ZoomWebhook(secret=ZOOM_SECRET, now=NOW).parse(body, headers)
+
+
+def recording(*files, token="dl-token"):
+    return {"event": "recording.completed", "download_token": token, "payload": {"object": {
+        "uuid": "abc==", "topic": "Acme discovery", "recording_files": [
+            {"file_type": t, "status": "completed", "download_url": f"https://zoom.us/rec/download/{t}"} for t in files]}}}
+
+
+def test_zoom_url_validation_answers_with_the_hmac_of_the_token():
+    inbound = zoom_parse({"event": "endpoint.url_validation", "payload": {"plainToken": "qgg8vlvZRS6UYooatFL8Aw"}})
+    expected = hmac.new(ZOOM_SECRET.encode(), b"qgg8vlvZRS6UYooatFL8Aw", hashlib.sha256).hexdigest()
+    assert inbound.reply == {"plainToken": "qgg8vlvZRS6UYooatFL8Aw", "encryptedToken": expected}
+
+
+def test_zoom_rejects_unsigned_stale_or_wrongly_signed_requests():
+    payload = {"event": "endpoint.url_validation", "payload": {"plainToken": "v0:1:{}"}}
+    body, headers = zoom_signed(payload)
+    with pytest.raises(Unauthorized):  # an unsigned handshake would be an HMAC oracle
+        ZoomWebhook(secret=ZOOM_SECRET, now=NOW).parse(body, {})
+    with pytest.raises(Unauthorized):
+        zoom_parse(payload, secret="wrong")
+    with pytest.raises(Unauthorized, match="too old"):
+        zoom_parse(payload, ts=NOW - 600)
+    assert zoom_parse(payload, ts=NOW * 1000).reply  # milliseconds are accepted
+
+
+def test_zoom_prefers_the_transcript_and_adds_the_download_token():
+    inbound = zoom_parse(recording("MP4", "M4A", "TRANSCRIPT", "CHAT"))
+    assert inbound.external_id == "Acme discovery"
+    assert inbound.recording_url == "https://zoom.us/rec/download/TRANSCRIPT?access_token=dl-token#zoom.vtt"
+    assert zoom_parse(recording("MP4", "M4A")).recording_url.endswith("/M4A?access_token=dl-token#zoom.m4a")
+    assert worker._extension(zoom_parse(recording("MP4")).recording_url) == ".mp4"
+
+
+def test_zoom_ignores_other_events_and_recordings_without_usable_files():
+    assert zoom_parse({"event": "meeting.started", "payload": {}}).reply == {"ignored": "meeting.started"}
+    assert zoom_parse(recording("CHAT", "TIMELINE")).reply["ignored"]
+
+
+def test_zoom_webhook_endpoint(webhook_env, monkeypatch):
+    from callsight import store
+
+    monkeypatch.setattr(store, "connector_secret",
+                        lambda conn, org_id, name: ZOOM_SECRET if name == "zoom" and org_id == FAKE_ORG else None)
+    monkeypatch.setattr("time.time", lambda: NOW)
+    body, headers = zoom_signed({"event": "endpoint.url_validation", "payload": {"plainToken": "abc"}})
+    res = anon.post(f"/v1/orgs/{FAKE_ORG}/connectors/zoom/webhook", content=body, headers=headers)
+    assert res.status_code == 200 and res.json()["plainToken"] == "abc"
+    other = anon.post(f"/v1/orgs/{uuid.uuid4()}/connectors/zoom/webhook", content=body, headers=headers)
+    assert other.status_code == 404  # not set up for that org
+
+
+def test_vtt_to_text():
+    from callsight.providers.text_asr import vtt_to_text
+
+    vtt = ("WEBVTT\n\n1\n00:00:01.250 --> 00:00:05.110\nAlex Smith: Hi there.\n\n"
+           "2\n01:02:03.000 --> 01:02:05.000\nno speaker\nsecond line\n")
+    assert vtt_to_text(vtt) == "[00:01] Alex Smith: Hi there.\n[1:02:03] Speaker: no speaker second line"
 
 
 def test_ui_is_served():
@@ -210,6 +316,40 @@ def test_webhook_recording_url_is_fetched_by_worker_and_playable(backends, monke
     reads = [r["actor"] for r in client.get("/v1/audit").json()
              if r["action"] == "recording.read" and r["target"] == str(call_id)]
     assert "key:pytest (link)" in reads
+
+
+@needs_backends
+def test_zoom_transcript_is_imported_by_the_worker_without_audio(backends, monkeypatch, client, org):
+    from callsight import store
+
+    while worker.process_one(backends, FakeASR()):  # drain leftovers from other tests
+        pass
+    with store.connect(DB_URL) as conn:
+        store.set_connector_secret(conn, org["id"], "zoom", ZOOM_SECRET, "test")
+    vtt = "WEBVTT\n\n1\n00:00:02.000 --> 00:00:04.000\nAlex: Hi Priya\n\n2\n00:00:09.000 --> 00:00:12.000\nPriya: The price is too expensive.\n"
+
+    def fake_fetch(url, path, max_bytes=remote.MAX_BYTES):
+        assert url.startswith("https://zoom.us/rec/download/TRANSCRIPT?access_token=dl-token")
+        open(path, "w").write(vtt)
+
+    class NoASR:
+        def transcribe(self, *a):
+            raise AssertionError("a Zoom transcript must not go through speech-to-text")
+
+    monkeypatch.setattr(remote, "check_url", lambda url: None)
+    monkeypatch.setattr(remote, "fetch", fake_fetch)
+    monkeypatch.setattr("time.time", lambda: NOW)
+    body, headers = zoom_signed(recording("M4A", "TRANSCRIPT"))
+    res = anon.post(f"/v1/orgs/{org['id']}/connectors/zoom/webhook", content=body, headers=headers)
+    assert res.status_code == 200 and res.json()["status"] == "queued"
+    monkeypatch.undo()  # real clock again for the database and worker
+    monkeypatch.setenv("CALLSIGHT_DATABASE_URL", DB_URL)
+    monkeypatch.setattr(remote, "fetch", fake_fetch)
+    assert worker.process_one(backends, NoASR())
+    call = client.get(f"/v1/calls/{res.json()['id']}").json()
+    assert call["status"] == "done" and call["source"] == "zoom" and call["call_id"] == "Acme discovery"
+    assert call["speakers"] == ["Alex", "Priya"] and call["has_recording"] is False
+    assert "pricing_objection" in {i["kind"] for i in call["insights"]}
 
 
 @needs_backends

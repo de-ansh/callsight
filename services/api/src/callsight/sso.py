@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 
 from . import auth, store
-from .config import Settings
+from .config import GOOGLE_ISSUER, Settings
 
 log = logging.getLogger("callsight.sso")
 SESSION_KEY = "user"
@@ -66,7 +66,8 @@ def session_principal(request: Request) -> auth.Principal | None:
 
 @router.get("/auth/config")
 def config() -> dict:
-    return {"sso": enabled(Settings.from_env())}
+    settings = Settings.from_env()
+    return {"sso": enabled(settings), "google": settings.oidc_issuer == GOOGLE_ISSUER}
 
 
 @router.get("/auth/login")

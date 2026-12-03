@@ -35,7 +35,9 @@ services:
       retries: 10
 
   api:
-    build: ./services/api
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
     environment: &callsight-env
       CALLSIGHT_DATABASE_URL: postgresql://${POSTGRES_USER:-callsight}:${POSTGRES_PASSWORD:-callsight-dev-only}@db:5432/${POSTGRES_DB:-callsight}
       CALLSIGHT_LLM_PROVIDER: ${CALLSIGHT_LLM_PROVIDER:-none}
@@ -57,6 +59,10 @@ services:
       CALLSIGHT_OIDC_CLIENT_ID: ${CALLSIGHT_OIDC_CLIENT_ID:-}
       CALLSIGHT_OIDC_CLIENT_SECRET: ${CALLSIGHT_OIDC_CLIENT_SECRET:-}
       CALLSIGHT_ANALYZERS: ${CALLSIGHT_ANALYZERS:-}
+      CALLSIGHT_GOOGLE_CLIENT_ID: ${CALLSIGHT_GOOGLE_CLIENT_ID:-}
+      CALLSIGHT_GOOGLE_CLIENT_SECRET: ${CALLSIGHT_GOOGLE_CLIENT_SECRET:-}
+      CALLSIGHT_MEET_POLL_S: ${CALLSIGHT_MEET_POLL_S:-300}
+      CALLSIGHT_CORS_ORIGINS: ${CALLSIGHT_CORS_ORIGINS:-}
     depends_on: &callsight-deps
       db:
         condition: service_healthy
@@ -72,7 +78,9 @@ services:
 
   # Transcribes and analyzes uploaded recordings. Scale with: docker compose up --scale worker=2
   worker:
-    build: ./services/api
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
     command: ["python", "-m", "callsight.worker"]
     environment: *callsight-env
     depends_on: *callsight-deps

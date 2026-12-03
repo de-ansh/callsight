@@ -68,6 +68,25 @@ jobs:
         if: always()
         run: scripts/test-services.sh down
 
+  web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: services/web/package-lock.json
+      - name: Install
+        working-directory: services/web
+        run: npm ci
+      - name: Test and build
+        working-directory: services/web
+        run: npm test && npm run build
+
   docker-build:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -76,4 +95,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Build API/worker image
-        run: docker build --tag callsight:ci services/api
+        run: docker build -f services/api/Dockerfile --tag callsight:ci .

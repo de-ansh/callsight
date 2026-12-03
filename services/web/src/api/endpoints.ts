@@ -1,0 +1,169 @@
+import { apiFetch, apiUrl } from "./client";
+import type {
+  AccessOverview,
+  AuditEntry,
+  AuthConfig,
+  AuthMe,
+  CallDetail,
+  CallStatus,
+  CallSummary,
+  CommentItem,
+  ConnectorsStatus,
+  DealDetail,
+  DealSummary,
+  FollowUpDraft,
+  HealthResponse,
+  OrgSettings,
+  SearchResponse,
+  TrackerConfig,
+  TrendsResponse,
+} from "../types/api";
+
+const JSON_HEADERS = { "content-type": "application/json" };
+
+export const api = {
+  health: () => apiFetch<HealthResponse>("/health"),
+
+  authConfig: async (): Promise<AuthConfig> => {
+    const res = await fetch(apiUrl("/auth/config"), { credentials: "include" });
+    if (!res.ok) return { sso: false, google: false };
+    return res.json();
+  },
+
+  me: () => apiFetch<AuthMe>("/auth/me"),
+
+  logout: () => fetch(apiUrl("/auth/logout"), { method: "POST", credentials: "include" }),
+
+  listCalls: (params: { q?: string; status?: CallStatus | ""; limit?: number }) => {
+    const search = new URLSearchParams({ limit: String(params.limit ?? 200) });
+    if (params.q?.trim()) search.set("q", params.q.trim());
+    if (params.status) search.set("status", params.status);
+    return apiFetch<CallSummary[]>(`/v1/calls?${search.toString()}`);
+  },
+
+  getCall: (id: string) => apiFetch<CallDetail>(`/v1/calls/${encodeURIComponent(id)}`),
+
+  deleteCall: (id: string) => apiFetch<void>(`/v1/calls/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  reanalyzeCall: (id: string) => apiFetch<CallDetail>(`/v1/calls/${encodeURIComponent(id)}/reanalyze`, { method: "POST" }),
+
+  updateSpeakers: (id: string, payload: { names: Record<string, string>; rep: string | null }) =>
+    apiFetch<CallDetail>(`/v1/calls/${encodeURIComponent(id)}/speakers`, {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  analyzeText: (payload: { call_id: string; transcript: string }) =>
+    apiFetch<{ id: string }>("/v1/analyze", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  uploadRecording: (form: FormData) =>
+    apiFetch<{ id: string; status: string }>("/v1/calls/upload", {
+      method: "POST",
+      body: form,
+    }),
+
+  followUp: (callId: string) => apiFetch<FollowUpDraft>(`/v1/calls/${encodeURIComponent(callId)}/follow-up`),
+
+  addComment: (callId: string, segmentId: number, body: string) =>
+    apiFetch<CommentItem>(`/v1/calls/${encodeURIComponent(callId)}/comments`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ segment_id: segmentId, body }),
+    }),
+
+  deleteComment: (callId: string, commentId: string) =>
+    apiFetch<void>(`/v1/calls/${encodeURIComponent(callId)}/comments/${encodeURIComponent(commentId)}`, {
+      method: "DELETE",
+    }),
+
+  linkCallDeal: (callId: string, dealId: string | null) =>
+    apiFetch<{ deal: { id: string; name: string; source?: string } | null; crm_note: string | null }>(
+      `/v1/calls/${encodeURIComponent(callId)}/deal`,
+      {
+        method: "PUT",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ deal_id: dealId }),
+      },
+    ),
+
+  searchMeaning: (q: string, limit = 30) =>
+    apiFetch<SearchResponse>(`/v1/search?${new URLSearchParams({ q, limit: String(limit) }).toString()}`),
+
+  trends: (days: number) => apiFetch<TrendsResponse>(`/v1/trends?days=${days}`),
+
+  listDeals: () => apiFetch<DealSummary[]>("/v1/deals"),
+
+  createDeal: (payload: { name: string; amount: number | null }) =>
+    apiFetch<DealSummary>("/v1/deals", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  getDeal: (id: string) => apiFetch<DealDetail>(`/v1/deals/${encodeURIComponent(id)}`),
+
+  auditLog: (limit = 200) => apiFetch<AuditEntry[]>(`/v1/audit?limit=${limit}`),
+
+  getSettings: () => apiFetch<OrgSettings>("/v1/settings"),
+
+  updateSettings: (payload: { competitors?: string[]; trackers?: TrackerConfig[] }) =>
+    apiFetch<OrgSettings>("/v1/settings", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  connectors: () => apiFetch<ConnectorsStatus>("/v1/connectors"),
+
+  setZoomSecret: (secret: string) =>
+    apiFetch<void>("/v1/connectors/zoom", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ secret }),
+    }),
+
+  setHubspotToken: (secret: string) =>
+    apiFetch<void>("/v1/connectors/hubspot", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ secret }),
+    }),
+
+  syncHubspot: () => apiFetch<{ created: number; updated: number }>("/v1/connectors/hubspot/sync", { method: "POST" }),
+
+  connectGoogle: () => apiFetch<{ url: string }>("/v1/connectors/google/connect", { method: "POST" }),
+
+  disconnectGoogle: (id: string) =>
+    apiFetch<void>(`/v1/connectors/google/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  accessOverview: () => apiFetch<AccessOverview>("/v1/access"),
+
+  createKey: (payload: { name: string; admin: boolean }) =>
+    apiFetch<{ id: string; name: string; admin: boolean; key: string }>("/v1/keys", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  revokeKey: (id: string) => apiFetch<void>(`/v1/keys/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  removeDomain: (domain: string) => apiFetch<void>(`/v1/domains/${encodeURIComponent(domain)}`, { method: "DELETE" }),
+
+  grantAdmin: (email: string) =>
+    apiFetch<{ email: string }>("/v1/admins", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ email }),
+    }),
+
+  revokeAdmin: (email: string) => apiFetch<void>(`/v1/admins/${encodeURIComponent(email)}`, { method: "DELETE" }),
+
+  startReanalysisAll: () => apiFetch<{ marked: number; pending: number }>("/v1/reanalysis", { method: "POST" }),
+
+  reanalysisProgress: () => apiFetch<{ pending: number }>("/v1/reanalysis"),
+};

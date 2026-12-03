@@ -1,0 +1,258 @@
+export type CallStatus = "queued" | "processing" | "done" | "failed";
+export type Severity = "high" | "medium" | "low" | "info";
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+}
+
+export interface AuthConfig {
+  sso: boolean;
+  google: boolean;
+}
+
+export interface AuthMe {
+  actor: string;
+  org_id: string | null;
+  admin: boolean;
+  semantic_search: boolean;
+}
+
+export interface EvidenceItem {
+  segment_id: number;
+  start_s: number;
+  speaker: string;
+  quote: string;
+}
+
+export interface InsightItem {
+  kind: string;
+  title: string;
+  detail: string | null;
+  severity: Severity;
+  evidence: EvidenceItem[];
+}
+
+export interface SegmentItem {
+  id: number;
+  start_s: number;
+  speaker: string;
+  text: string;
+}
+
+export interface CommentItem {
+  id: string;
+  segment_id: number;
+  author: string;
+  body: string;
+  created_at: string;
+}
+
+export interface RubricRow {
+  label: string;
+  points: number;
+  weight: number;
+}
+
+export interface CallStats {
+  score: number;
+  rep: string;
+  longest_monologue_s: number;
+  questions: number;
+  switches_per_min: number;
+  rubric?: RubricRow[];
+}
+
+export interface TrackerHit {
+  segment_id: number;
+  start_s: number;
+  speaker: string;
+  quote: string;
+}
+
+export interface TrackerMatch {
+  name: string;
+  count: number;
+  hits: TrackerHit[];
+}
+
+export interface CallDealLink {
+  id: string;
+  name: string;
+  crm_note_ref?: string | null;
+}
+
+export interface CallSummary {
+  id: string;
+  external_id: string | null;
+  source: string;
+  status: CallStatus;
+  duration_s: number | null;
+  created_at: string;
+  score: number | null;
+  insight_count: number;
+  high_count: number;
+  medium_count: number;
+}
+
+export interface CallDetail {
+  id: string;
+  call_id: string | null;
+  source: string;
+  status: CallStatus;
+  error: string | null;
+  has_recording: boolean;
+  recording_link: string | null;
+  rep_speaker: string | null;
+  created_at: string;
+  duration_s: number | null;
+  speakers: string[];
+  talk_share: Record<string, number> | null;
+  summary: string | null;
+  stats: CallStats | null;
+  insights: InsightItem[];
+  segments: SegmentItem[];
+  comments: CommentItem[];
+  trackers: TrackerMatch[];
+  deal: CallDealLink | null;
+}
+
+export interface FollowUpDraft {
+  email: string;
+  source: "llm" | "rules" | string;
+}
+
+export interface SearchHit {
+  call_id: string;
+  call_name: string | null;
+  created_at: string;
+  idx: number;
+  start_s: number;
+  speaker: string;
+  text: string;
+  score: number;
+}
+
+export interface SearchResponse {
+  results: SearchHit[];
+  calls_pending: number;
+}
+
+export interface TrendsResponse {
+  days: number;
+  totals: {
+    calls: number;
+    avg_score: number | null;
+    calls_without_next_step: number;
+    calls_with_high: number;
+  };
+  kinds: Array<{ kind: string; calls: number }>;
+  competitors: Array<{ name: string; calls: number }>;
+  trackers: Array<{ name: string; calls: number; mentions: number }>;
+  weekly: Array<{ week: string; calls: number; calls_with_high: number }>;
+  needs_attention: Array<{
+    id: string;
+    external_id: string | null;
+    created_at: string;
+    high_count: number;
+    medium_count: number;
+  }>;
+  reps: Array<{
+    rep: string;
+    calls: number;
+    score: number;
+    talk_share: number;
+    longest_monologue_s: number;
+    questions: number;
+  }>;
+}
+
+export interface DealSummary {
+  id: string;
+  name: string;
+  stage: string | null;
+  amount: number | null;
+  source: string;
+  calls: number;
+  last_call_at: string | null;
+  avg_score: number | null;
+  risks: string[];
+}
+
+export interface DealCallRow {
+  id: string;
+  external_id: string | null;
+  status: CallStatus;
+  created_at: string;
+  duration_s: number | null;
+  summary: string | null;
+  score: number | null;
+}
+
+export interface DealDetail extends DealSummary {
+  call_list: DealCallRow[];
+}
+
+export interface AuditEntry {
+  actor: string;
+  action: string;
+  target: string | null;
+  details: Record<string, unknown> | null;
+  at: string;
+}
+
+export interface TrackerConfig {
+  name: string;
+  phrases: string[];
+}
+
+export interface OrgSettings {
+  competitors: string[];
+  trackers: TrackerConfig[];
+}
+
+export interface GoogleConnection {
+  id: string;
+  actor: string;
+  created_at: string;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface ConnectorsStatus {
+  zoom: {
+    configured: boolean;
+    webhook_url: string;
+  };
+  google_meet: {
+    configured: boolean;
+    redirect_uri: string;
+    connections: GoogleConnection[];
+  };
+  hubspot: {
+    configured: boolean;
+  };
+}
+
+export interface AccessOverview {
+  keys: Array<{
+    id: string;
+    name: string;
+    admin: boolean;
+    created_at: string;
+    revoked_at: string | null;
+  }>;
+  domains: Array<{
+    domain: string;
+    created_at: string;
+  }>;
+  admins: Array<{
+    email: string;
+    created_at: string;
+  }>;
+  sign_ins: Array<{
+    email: string;
+    last_sign_in: string;
+    sign_ins: number;
+  }>;
+}

@@ -172,9 +172,9 @@ def test_demo_loads_example_calls_once(monkeypatch, capsys):
 
 
 def test_org_competitors_are_flagged_and_isolated(client, monkeypatch):
-    assert client.get("/v1/settings").json() == {"competitors": []}
+    assert client.get("/v1/settings").json() == {"competitors": [], "trackers": []}
     res = client.put("/v1/settings", json={"competitors": [" Zorbcorp ", "Gong", "Gong"]})
-    assert res.json() == {"competitors": ["Zorbcorp", "Gong"]}            # trimmed, de-duplicated
+    assert res.json()["competitors"] == ["Zorbcorp", "Gong"]            # trimmed, de-duplicated
     assert client.put("/v1/settings", json={"competitors": [""]}).status_code == 422
     assert client.put("/v1/settings", json={"competitors": ["x"] * 51}).status_code == 422
 
@@ -184,7 +184,7 @@ def test_org_competitors_are_flagged_and_isolated(client, monkeypatch):
     other, _ = _other_org_client(monkeypatch)
     theirs = other.post("/v1/analyze", json={"transcript": said}).json()
     assert not any(i["kind"] == "competitor_mention" for i in theirs["insights"])  # their list is empty
-    assert other.get("/v1/settings").json() == {"competitors": []}
+    assert other.get("/v1/settings").json()["competitors"] == []
     assert any(r["action"] == "settings.update" for r in client.get("/v1/audit").json())
     client.put("/v1/settings", json={"competitors": []})
 
