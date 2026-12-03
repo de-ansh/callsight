@@ -13,7 +13,7 @@ import time
 from pathlib import Path, PurePath
 from urllib.parse import urlsplit
 
-from . import meet, recordings, remote, retention, store
+from . import auth, meet, recordings, remote, retention, store
 from .config import Settings
 from .models import Transcript
 from .migrate import migrate
@@ -54,7 +54,8 @@ def process_one(settings: Settings, asr) -> bool:
         transcript, rep = name_speakers(transcript, job.get("speaker_names"), job.get("rep_speaker"))
         with store.connect(settings.database_url) as conn:
             competitors = store.org_competitors(conn, job["org_id"])
-        report = analyze_transcript(transcript, settings=settings, extra_competitors=competitors, rep_speaker=rep)
+            call_settings = auth.settings_for_org(conn, job["org_id"], settings)
+        report = analyze_transcript(transcript, settings=call_settings, extra_competitors=competitors, rep_speaker=rep)
         with store.connect(settings.database_url) as conn:
             store.complete_job(conn, call_id, transcript, report, rep)
         log.info("call %s done: %d segments, %d insights", call_id, len(transcript.segments), len(report.insights))

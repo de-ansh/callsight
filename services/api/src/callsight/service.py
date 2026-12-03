@@ -5,9 +5,28 @@ from __future__ import annotations
 from typing import Sequence
 
 from .config import Settings
+from .interfaces import LLM
 from .models import CallReport, Transcript
 from .pipeline import DEFAULT_ANALYZERS, DEFAULT_LLM_ANALYZERS, analyze, build_analyzers
 from .registry import create, load_builtins
+
+
+def build_llm(settings: Settings, *, create_fn=create) -> LLM | None:
+    """Instantiate the configured LLM provider, or return None when LLM is disabled."""
+    if settings.llm_provider == "none":
+        return None
+    load_builtins()
+    if settings.llm_provider == "gemini":
+        return create_fn("llm", "gemini", api_key=settings.gemini_api_key, model=settings.gemini_model)
+    if settings.llm_provider == "ollama":
+        return create_fn("llm", "ollama", base_url=settings.ollama_url, model=settings.ollama_model)
+    return create_fn(
+        "llm",
+        settings.llm_provider,
+        base_url=settings.ollama_url,
+        model=settings.ollama_model,
+        api_key=settings.gemini_api_key,
+    )
 
 
 def analyze_text(
@@ -47,9 +66,7 @@ def analyze_transcript(
     settings = settings or Settings.from_env()
     load_builtins()
     competitors = tuple(dict.fromkeys((*settings.competitors, *extra_competitors)))
-    llm = None
-    if settings.llm_provider != "none":
-        llm = create("llm", settings.llm_provider, base_url=settings.ollama_url, model=settings.ollama_model)
+    llm = build_llm(settings)
     analyzers = build_analyzers(
         settings.analyzers or (DEFAULT_LLM_ANALYZERS if llm else DEFAULT_ANALYZERS),
         competitors=competitors, rep_names=(rep_speaker,) if rep_speaker else settings.rep_names, llm=llm,

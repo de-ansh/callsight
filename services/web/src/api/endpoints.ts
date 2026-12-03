@@ -12,6 +12,7 @@ import type {
   DealDetail,
   DealSummary,
   FollowUpDraft,
+  GeminiSettings,
   HealthResponse,
   OrgSettings,
   SearchResponse,
@@ -113,6 +114,15 @@ export const api = {
 
   updateSettings: (payload: { competitors?: string[]; trackers?: TrackerConfig[] }) =>
     apiFetch<OrgSettings>("/v1/settings", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  getGeminiSettings: () => apiFetch<GeminiSettings>("/v1/settings/gemini"),
+
+  updateGeminiSettings: (payload: { api_key?: string; model?: string }) =>
+    apiFetch<GeminiSettings>("/v1/settings/gemini", {
       method: "PUT",
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),

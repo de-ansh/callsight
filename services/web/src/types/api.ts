@@ -211,6 +211,13 @@ export interface OrgSettings {
   trackers: TrackerConfig[];
 }
 
+export interface GeminiSettings {
+  configured: boolean;
+  env_configured: boolean;
+  model: string;
+  default_model: string;
+}
+
 export interface GoogleConnection {
   id: string;
   actor: string;

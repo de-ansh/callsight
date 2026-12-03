@@ -703,3 +703,36 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "deal": {"id": call["deal_id"], "name": call["deal_name"], "crm_note_ref": call["crm_note_ref"]}
         if call["deal_id"] else None,
     }
+
+
+def org_gemini_config(conn: psycopg.Connection, org_id: UUID) -> dict[str, str | None]:
+    """Return this org's encrypted Gemini API key and optional model override."""
+    row = conn.execute(
+        "SELECT gemini_api_key_enc, gemini_model FROM orgs WHERE id = %s", (org_id,)
+    ).fetchone()
+    if row is None:
+        return {"api_key_enc": None, "model": None}
+    return {"api_key_enc": row["gemini_api_key_enc"], "model": row["gemini_model"]}
+
+
+def set_org_gemini_config(
+    conn: psycopg.Connection,
+    org_id: UUID,
+    api_key_enc: str | None,
+    model: str | None,
+    actor: str,
+) -> None:
+    """Persist this org's encrypted Gemini API key and model override."""
+    with conn.transaction():
+        conn.execute(
+            "UPDATE orgs SET gemini_api_key_enc = %s, gemini_model = %s WHERE id = %s",
+            (api_key_enc, model, org_id),
+        )
+        audit(
+            conn,
+            org_id,
+            actor,
+            "settings.gemini",
+            None,
+            {"configured": bool(api_key_enc), "model": model},
+        )

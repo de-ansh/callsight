@@ -170,6 +170,14 @@ describe("Callsight React UI", () => {
       if (url === "/v1/settings") {
         return jsonResponse({ competitors: ["Gong"], trackers: [] });
       }
+      if (url === "/v1/settings/gemini") {
+        return jsonResponse({
+          configured: false,
+          env_configured: false,
+          model: "gemini-3-flash-preview",
+          default_model: "gemini-3-flash-preview",
+        });
+      }
       if (url === "/v1/connectors") {
         return jsonResponse({
           zoom: { configured: false, webhook_url: "http://localhost:8000/v1/orgs/1/connectors/zoom/webhook" },
@@ -258,5 +266,62 @@ describe("Callsight React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "demo-call" })).toBeInTheDocument();
     expect(analyzedPayload).toEqual({ call_id: "demo-call", transcript: "[00:00] Alex: Hello!" });
+  });
+
+  it("allows admins to save and remove an encrypted Gemini API key in Settings", async () => {
+    localStorage.setItem("callsight.apiKey", "cs_admin");
+    window.location.hash = "#/settings";
+    let geminiState = {
+      configured: false,
+      env_configured: false,
+      model: "gemini-3-flash-preview",
+      default_model: "gemini-3-flash-preview",
+    };
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:admin", org_id: "org-1", admin: true, semantic_search: false });
+      }
+      if (url === "/v1/settings") return jsonResponse({ competitors: [], trackers: [] });
+      if (url === "/v1/settings/gemini" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        geminiState = {
+          configured: body.api_key === "" ? false : Boolean(body.api_key || geminiState.configured),
+          env_configured: false,
+          model: body.model || geminiState.default_model,
+          default_model: "gemini-3-flash-preview",
+        };
+        return jsonResponse(geminiState);
+      }
+      if (url === "/v1/settings/gemini") return jsonResponse(geminiState);
+      if (url === "/v1/connectors") {
+        return jsonResponse({
+          zoom: { configured: false, webhook_url: "http://localhost:8000/v1/orgs/1/connectors/zoom/webhook" },
+          google_meet: { configured: false, redirect_uri: "http://localhost:8000/v1/connectors/google/callback", connections: [] },
+          hubspot: { configured: false },
+        });
+      }
+      if (url === "/v1/access") return jsonResponse({ keys: [], domains: [], admins: [], sign_ins: [] });
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+
+    const geminiSection = await screen.findByRole("region", { name: "Gemini LLM" });
+    const keyInput = await within(geminiSection).findByLabelText("Gemini API key");
+    await userEvent.type(keyInput, "AIza_test_key");
+    await userEvent.click(within(geminiSection).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(geminiSection).findByText(/Gemini key saved \(gemini-3-flash-preview\)/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(within(geminiSection).getByRole("button", { name: "Remove key" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
+
+    expect(await within(geminiSection).findByText("Gemini API key removed.")).toBeInTheDocument();
   });
 });

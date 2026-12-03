@@ -66,3 +66,15 @@ class KeyCreate(BaseModel):
 
 class AdminGrant(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+
+class GeminiSettingsIn(BaseModel):
+    api_key: str | None = Field(default=None, max_length=256)
+    model: str | None = Field(default=None, max_length=80)
+
+
+class GeminiSettingsOut(BaseModel):
+    configured: bool
+    env_configured: bool
+    model: str
+    default_model: str
