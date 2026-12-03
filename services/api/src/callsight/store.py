@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from . import trackers
 from .models import CallReport, Segment, Transcript
 
 POOL_MAX_SIZE = 10  # per process; FastAPI's threadpool waits for a free connection beyond this
@@ -66,15 +67,16 @@ def _insert_results(conn: psycopg.Connection, call_id: UUID, transcript: Transcr
 
 
 def save_call(
-    conn: psycopg.Connection, org_id: UUID, transcript: Transcript, report: CallReport, source: str = "text"
+    conn: psycopg.Connection, org_id: UUID, transcript: Transcript, report: CallReport, source: str = "text",
+    source_ref: str | None = None,
 ) -> UUID:
     """Insert the call, its segments and insights in one transaction; returns the new call id."""
     with conn.transaction():
         call_id = conn.execute(
-            "INSERT INTO calls (org_id, external_id, source, duration_s, summary, talk_share, stats)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            "INSERT INTO calls (org_id, external_id, source, duration_s, summary, talk_share, stats, source_ref)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (org_id, report.call_id, source, report.duration_s, report.summary, Jsonb(report.talk_share),
-             Jsonb(report.stats)),
+             Jsonb(report.stats), source_ref),
         ).fetchone()["id"]
         _insert_results(conn, call_id, transcript, report)
     return call_id
@@ -165,11 +167,19 @@ def trends(conn: psycopg.Connection, org_id: UUID, days: int) -> dict[str, Any]:
         f" FROM calls c WHERE {window[0]} AND c.stats ? 'score'"
         " GROUP BY rep ORDER BY score DESC, rep", window[1],
     ).fetchall()
+    # shortcut: one regex scan of the window's segments per tracker; add a stored index past ~100k lines.
+    tracked = [
+        {"name": t["name"], **conn.execute(
+            "SELECT count(DISTINCT c.id) AS calls, count(*) AS mentions FROM calls c JOIN segments s ON s.call_id = c.id"
+            f" WHERE {window[0]} AND s.text ~* %s", (*window[1], trackers.sql_pattern(t["phrases"]))).fetchone()}
+        for t in org_trackers(conn, org_id)
+    ]
     totals["avg_score"] = (
         round(sum(r["score"] * r["calls"] for r in reps) / sum(r["calls"] for r in reps)) if reps else None
     )
     return {"days": days, "totals": totals, "kinds": kinds, "competitors": competitors,
-            "weekly": weekly, "needs_attention": attention, "reps": reps}
+            "weekly": weekly, "needs_attention": attention, "reps": reps,
+            "trackers": tracked}
 
 
 def access_overview(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any]:
@@ -236,9 +246,220 @@ def set_org_competitors(conn: psycopg.Connection, org_id: UUID, competitors: lis
         conn.execute("UPDATE orgs SET competitors = %s WHERE id = %s", (competitors, org_id))
 
 
-def org_webhook_secret(conn: psycopg.Connection, org_id: UUID) -> str | None:
-    row = conn.execute("SELECT webhook_secret FROM orgs WHERE id = %s", (org_id,)).fetchone()
-    return row["webhook_secret"] if row else None
+def add_comment(conn: psycopg.Connection, org_id: UUID, call_id: UUID, segment_idx: int, author: str, body: str
+                ) -> dict[str, Any] | None:
+    """A comment on one line of this org's call; None if the call or line doesn't exist."""
+    with conn.transaction():
+        ok = conn.execute(
+            "SELECT 1 FROM segments s JOIN calls c ON c.id = s.call_id WHERE c.id = %s AND c.org_id = %s AND s.idx = %s",
+            (call_id, org_id, segment_idx),
+        ).fetchone()
+        if not ok:
+            return None
+        row = conn.execute(
+            "INSERT INTO call_comments (org_id, call_id, segment_idx, author, body) VALUES (%s, %s, %s, %s, %s)"
+            " RETURNING id, segment_idx AS segment_id, author, body, created_at",
+            (org_id, call_id, segment_idx, author, body),
+        ).fetchone()
+        audit(conn, org_id, author, "comment.create", str(call_id), {"comment": str(row["id"])})
+    return row
+
+
+def delete_comment(conn: psycopg.Connection, org_id: UUID, call_id: UUID, comment_id: UUID, actor: str, admin: bool
+                   ) -> bool | None:
+    """True if deleted; None if there's no such comment; False if it is someone else's and actor isn't an admin."""
+    with conn.transaction():
+        row = conn.execute("SELECT author FROM call_comments WHERE id = %s AND call_id = %s AND org_id = %s",
+                           (comment_id, call_id, org_id)).fetchone()
+        if row is None:
+            return None
+        if row["author"] != actor and not admin:
+            return False
+        conn.execute("DELETE FROM call_comments WHERE id = %s", (comment_id,))
+        audit(conn, org_id, actor, "comment.delete", str(call_id), {"comment": str(comment_id)})
+    return True
+
+
+DEAL_QUIET_DAYS = 14  # a deal with no call for this long is flagged
+
+
+def create_deal(conn: psycopg.Connection, org_id: UUID, name: str, stage: str | None, amount: float | None,
+                actor: str) -> dict[str, Any]:
+    with conn.transaction():
+        row = conn.execute("INSERT INTO deals (org_id, name, stage, amount) VALUES (%s, %s, %s, %s)"
+                           " RETURNING id, name, stage, amount, source", (org_id, name, stage, amount)).fetchone()
+        audit(conn, org_id, actor, "deal.create", str(row["id"]))
+    return row
+
+
+def upsert_crm_deals(conn: psycopg.Connection, org_id: UUID, source: str, deals: list[dict[str, Any]], actor: str
+                     ) -> dict[str, int]:
+    """Insert or update deals from a CRM by their CRM id. Returns {"created": n, "updated": m}."""
+    created = 0
+    with conn.transaction():
+        for d in deals:
+            row = conn.execute(
+                "INSERT INTO deals (org_id, name, stage, amount, source, crm_ref) VALUES (%s, %s, %s, %s, %s, %s)"
+                " ON CONFLICT (org_id, source, crm_ref) WHERE crm_ref IS NOT NULL DO UPDATE SET name = EXCLUDED.name,"
+                " stage = EXCLUDED.stage, amount = EXCLUDED.amount, updated_at = now()"
+                " RETURNING (xmax = 0) AS inserted",
+                (org_id, d["name"], d["stage"], d["amount"], source, d["crm_ref"]),
+            ).fetchone()
+            created += row["inserted"]
+        counts = {"created": created, "updated": len(deals) - created}
+        audit(conn, org_id, actor, "deal.sync", source, counts)
+    return counts
+
+
+def _risks(deal: dict[str, Any], now: Any) -> list[str]:
+    if not deal["calls"]:
+        return ["No calls yet"]
+    risks = []
+    quiet = (now - deal["last_call_at"]).days
+    if quiet >= DEAL_QUIET_DAYS:
+        risks.append(f"No call in {quiet} days")
+    kinds = set(deal.pop("last_kinds") or [])
+    if "no_next_step" in kinds:
+        risks.append("Last call ended without a next step")
+    if "pricing_objection" in kinds:
+        risks.append("Pricing concern on the last call")
+    if "competitor_mention" in kinds:
+        risks.append("A competitor came up on the last call")
+    return risks
+
+
+_DEALS_SQL = (
+    "SELECT d.id, d.name, d.stage, d.amount::float AS amount, d.source, d.crm_ref, now() AS now,"
+    " count(c.id) AS calls, max(c.created_at) AS last_call_at,"
+    " round(avg((c.stats->>'score')::int))::int AS avg_score,"
+    " (SELECT array_agg(DISTINCT i.kind) FROM insights i WHERE i.call_id = (SELECT c2.id FROM calls c2"
+    "   WHERE c2.deal_id = d.id AND c2.status = 'done' ORDER BY c2.created_at DESC LIMIT 1)) AS last_kinds"
+    " FROM deals d LEFT JOIN calls c ON c.deal_id = d.id AND c.status = 'done'"
+    " WHERE d.org_id = %s {extra} GROUP BY d.id ORDER BY last_call_at DESC NULLS LAST, d.name"
+)
+
+
+def list_deals(conn: psycopg.Connection, org_id: UUID, deal_id: UUID | None = None) -> list[dict[str, Any]]:
+    """Deals with call count, last call, average score and warnings (`risks`), most recently active first."""
+    extra, params = ("AND d.id = %s", (org_id, deal_id)) if deal_id else ("", (org_id,))
+    rows = conn.execute(_DEALS_SQL.format(extra=extra), params).fetchall()
+    for r in rows:
+        r["risks"] = _risks(r, r.pop("now"))
+    return rows
+
+
+def get_deal(conn: psycopg.Connection, org_id: UUID, deal_id: UUID) -> dict[str, Any] | None:
+    rows = list_deals(conn, org_id, deal_id)
+    if not rows:
+        return None
+    deal = rows[0]
+    deal["call_list"] = conn.execute(
+        "SELECT id, external_id, status, created_at, duration_s, summary, (stats->>'score')::int AS score"
+        " FROM calls WHERE deal_id = %s AND org_id = %s ORDER BY created_at DESC", (deal_id, org_id)).fetchall()
+    return deal
+
+
+def link_call_to_deal(conn: psycopg.Connection, org_id: UUID, call_id: UUID, deal_id: UUID | None, actor: str
+                      ) -> dict[str, Any] | None:
+    """Set (or clear, with None) a call's deal. Returns the deal row ({} when cleared); None if the call
+    or deal isn't this org's."""
+    with conn.transaction():
+        deal: dict[str, Any] = {}
+        if deal_id is not None:
+            deal = conn.execute("SELECT id, name, source, crm_ref FROM deals WHERE id = %s AND org_id = %s",
+                                (deal_id, org_id)).fetchone()
+            if deal is None:
+                return None
+        updated = conn.execute("UPDATE calls SET deal_id = %s, crm_note_ref = NULL WHERE id = %s AND org_id = %s",
+                               (deal_id, call_id, org_id)).rowcount
+        if not updated:
+            return None
+        audit(conn, org_id, actor, "call.deal", str(call_id), {"deal": str(deal_id) if deal_id else None})
+    return deal
+
+
+def set_crm_note(conn: psycopg.Connection, call_id: UUID, note_ref: str) -> None:
+    with conn.transaction():
+        conn.execute("UPDATE calls SET crm_note_ref = %s WHERE id = %s", (note_ref, call_id))
+
+
+def org_trackers(conn: psycopg.Connection, org_id: UUID) -> list[dict[str, Any]]:
+    row = conn.execute("SELECT trackers FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    return row["trackers"] if row else []
+
+
+def set_org_trackers(conn: psycopg.Connection, org_id: UUID, trackers: list[dict[str, Any]]) -> None:
+    with conn.transaction():
+        conn.execute("UPDATE orgs SET trackers = %s WHERE id = %s", (Jsonb(trackers), org_id))
+
+
+def connector_secret(conn: psycopg.Connection, org_id: UUID, name: str) -> str | None:
+    """The secret a connector's webhooks are signed with: the org's own for "generic", else the one
+    the other system issued (e.g. Zoom's Secret Token). None if the org or the secret doesn't exist."""
+    row = conn.execute("SELECT webhook_secret, connector_secrets FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    if row is None:
+        return None
+    return row["webhook_secret"] if name == "generic" else row["connector_secrets"].get(name)
+
+
+def set_connector_secret(conn: psycopg.Connection, org_id: UUID, name: str, secret: str | None, actor: str) -> None:
+    with conn.transaction():
+        if secret:
+            conn.execute("UPDATE orgs SET connector_secrets = connector_secrets || %s WHERE id = %s",
+                         (Jsonb({name: secret}), org_id))
+        else:
+            conn.execute("UPDATE orgs SET connector_secrets = connector_secrets - %s WHERE id = %s", (name, org_id))
+        audit(conn, org_id, actor, "connector.secret_set" if secret else "connector.secret_removed", name)
+
+
+def configured_connectors(conn: psycopg.Connection, org_id: UUID) -> list[str]:
+    row = conn.execute("SELECT connector_secrets FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    return sorted(row["connector_secrets"]) if row else []
+
+
+def save_google_connection(conn: psycopg.Connection, org_id: UUID, actor: str, encrypted_token: str) -> None:
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO google_connections (org_id, actor, refresh_token) VALUES (%s, %s, %s)"
+            " ON CONFLICT (org_id, actor) DO UPDATE SET refresh_token = EXCLUDED.refresh_token, last_error = NULL",
+            (org_id, actor, encrypted_token),
+        )
+        audit(conn, org_id, actor, "connector.google_connected", actor)
+
+
+def google_connections(conn: psycopg.Connection, org_id: UUID | None = None) -> list[dict[str, Any]]:
+    """One org's connections (for the UI, without tokens), or every org's with tokens (for the worker)."""
+    if org_id is not None:
+        return conn.execute(
+            "SELECT id, actor, created_at, last_synced_at, last_error FROM google_connections"
+            " WHERE org_id = %s ORDER BY created_at", (org_id,),
+        ).fetchall()
+    return conn.execute("SELECT id, org_id, actor, refresh_token FROM google_connections ORDER BY created_at").fetchall()
+
+
+def delete_google_connection(conn: psycopg.Connection, org_id: UUID, connection_id: UUID, actor: str
+                             ) -> dict[str, Any] | None:
+    """Remove one of this org's connections; returns it (with its token, to revoke) or None."""
+    with conn.transaction():
+        row = conn.execute(
+            "DELETE FROM google_connections WHERE id = %s AND org_id = %s RETURNING actor, refresh_token",
+            (connection_id, org_id),
+        ).fetchone()
+        if row:
+            audit(conn, org_id, actor, "connector.google_disconnected", row["actor"])
+    return row
+
+
+def mark_google_sync(conn: psycopg.Connection, connection_id: UUID, error: str | None) -> None:
+    with conn.transaction():
+        conn.execute("UPDATE google_connections SET last_synced_at = now(), last_error = %s WHERE id = %s",
+                     (error, connection_id))
+
+
+def has_source_ref(conn: psycopg.Connection, org_id: UUID, source: str, ref: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM calls WHERE org_id = %s AND source = %s AND source_ref = %s", (org_id, source, ref)
+    ).fetchone() is not None
 
 
 def claim_job(conn: psycopg.Connection) -> dict[str, Any] | None:
@@ -444,7 +665,8 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
     """The stored call in the same shape as CallReport.to_dict(), plus id, timestamps and segments."""
     call = conn.execute(
         "SELECT id, external_id, source, status, error, duration_s, summary, talk_share, stats, created_at,"
-        " rep_speaker, recording_key IS NOT NULL AS has_recording"
+        " rep_speaker, recording_key IS NOT NULL AS has_recording, deal_id, crm_note_ref,"
+        " (SELECT name FROM deals WHERE deals.id = calls.deal_id) AS deal_name"
         " FROM calls WHERE id = %s AND org_id = %s",
         (call_id, org_id),
     ).fetchone()
@@ -456,6 +678,10 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
     insights = conn.execute(
         "SELECT kind, title, detail, severity, evidence FROM insights WHERE call_id = %s ORDER BY idx",
         (call_id,),
+    ).fetchall()
+    comments = conn.execute(
+        "SELECT id, segment_idx AS segment_id, author, body, created_at FROM call_comments"
+        " WHERE call_id = %s ORDER BY segment_idx, created_at", (call_id,),
     ).fetchall()
     return {
         "id": call["id"],
@@ -473,4 +699,7 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "stats": call["stats"],
         "insights": insights,
         "segments": segments,
+        "comments": comments,
+        "deal": {"id": call["deal_id"], "name": call["deal_name"], "crm_note_ref": call["crm_note_ref"]}
+        if call["deal_id"] else None,
     }

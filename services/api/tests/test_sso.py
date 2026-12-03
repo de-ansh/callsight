@@ -64,8 +64,9 @@ def sign_in(provider, email, verified=True):
 
 def test_sso_is_off_without_configuration(monkeypatch):
     monkeypatch.delenv("CALLSIGHT_OIDC_ISSUER", raising=False)
+    monkeypatch.delenv("CALLSIGHT_GOOGLE_CLIENT_ID", raising=False)
     browser = TestClient(app)
-    assert browser.get("/auth/config").json() == {"sso": False}
+    assert browser.get("/auth/config").json() == {"sso": False, "google": False}
     assert browser.get("/auth/login", follow_redirects=False).status_code == 404
 
 
@@ -285,3 +286,13 @@ def test_admin_cli_roles(domain, monkeypatch, capsys):
 
 def test_existing_keys_stay_members(client):
     assert client.get("/auth/me").json()["admin"] is False
+
+
+def test_google_client_doubles_as_sign_in_unless_another_provider_is_set():
+    from callsight.config import GOOGLE_ISSUER, Settings
+
+    google = {"CALLSIGHT_GOOGLE_CLIENT_ID": "gid", "CALLSIGHT_GOOGLE_CLIENT_SECRET": "gs"}
+    s = Settings.from_env(google)
+    assert (s.oidc_issuer, s.oidc_client_id, s.oidc_client_secret) == (GOOGLE_ISSUER, "gid", "gs")
+    s = Settings.from_env({**google, "CALLSIGHT_OIDC_ISSUER": "https://okta.example.com/", "CALLSIGHT_OIDC_CLIENT_ID": "o"})
+    assert (s.oidc_issuer, s.oidc_client_id, s.google_client_id) == ("https://okta.example.com", "o", "gid")

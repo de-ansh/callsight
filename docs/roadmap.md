@@ -17,16 +17,15 @@
 
 - **Measure on real calls.** Every number so far comes from synthetic calls written to probe known
   weaknesses. Labelled real calls (consented and anonymized) are the most useful contribution.
-- **A meeting or telephony connector** (Zoom, Google Meet, or a dialer), so calls arrive without
-  uploads. Needs an account to build and test against.
+- **Try the Zoom and Google Meet connectors on real accounts.** Both are built from the vendors'
+  documentation and tested only against fixtures ([connectors.md](connectors.md)). The HubSpot sync too. A dialer connector and Salesforce would follow.
 - **Analysis quality:** pricing recall (70%) and authority objections (75%) are the weakest numbers
   with the default 8B model; "doubts the need" objections are not reported because no model tried
   so far gets them right often enough.
 
 ## Later, if users ask
 
-- A call score with adjustable rubric weights. Held back until the detectors it would combine are
-  proven on real calls.
+- Adjustable rubric weights for the call score (the score itself shipped with fixed weights).
 - Languages beyond English: Whisper and the LLM already handle many languages; the rules don't.
 - An approximate-nearest-neighbour index for search by meaning, once organizations pass about
   100,000 transcript lines.

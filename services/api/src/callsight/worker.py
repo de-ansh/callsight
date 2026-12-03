@@ -10,14 +10,15 @@ import logging
 from dataclasses import replace
 import tempfile
 import time
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from urllib.parse import urlsplit
 
-from . import recordings, remote, retention, store
+from . import meet, recordings, remote, retention, store
 from .config import Settings
 from .models import Transcript
 from .migrate import migrate
 from .providers.ollama_llm import ollama_embed
+from .providers.text_asr import vtt_to_text
 from .registry import create, load_builtins
 from .service import analyze_transcript
 
@@ -42,9 +43,14 @@ def process_one(settings: Settings, asr) -> bool:
             if job["recording_key"]:
                 path = f"{tmp}/recording{PurePath(job['recording_key']).suffix}"
                 recordings.download(settings, job["recording_key"], path)
+                transcript = asr.transcribe(path, job["external_id"])
+            elif _extension(job["recording_url"]) == ".vtt":  # a connector handed over a ready transcript
+                remote.fetch(job["recording_url"], f"{tmp}/transcript.vtt")
+                text = vtt_to_text(Path(f"{tmp}/transcript.vtt").read_text(encoding="utf-8", errors="replace"))
+                transcript = create("asr", "text").transcribe(text, job["external_id"])
             else:  # handed over by a connector as a URL: fetch it into storage first
                 path = _fetch_into_storage(settings, call_id, job["recording_url"], tmp)
-            transcript = asr.transcribe(path, job["external_id"])
+                transcript = asr.transcribe(path, job["external_id"])
         transcript, rep = name_speakers(transcript, job.get("speaker_names"), job.get("rep_speaker"))
         with store.connect(settings.database_url) as conn:
             competitors = store.org_competitors(conn, job["org_id"])
@@ -88,8 +94,14 @@ def name_speakers(transcript: Transcript, names: dict[str, str] | None, rep: str
     return renamed, rep if rep in renamed.speakers else None
 
 
+def _extension(url: str) -> str:
+    """The file type from the URL path, or from the fragment for links without one (see ZoomWebhook)."""
+    parts = urlsplit(url)
+    return PurePath(parts.path).suffix.lower() or PurePath(parts.fragment).suffix.lower()
+
+
 def _fetch_into_storage(settings: Settings, call_id, url: str, tmp: str) -> str:
-    ext = PurePath(urlsplit(url).path).suffix.lower()
+    ext = _extension(url)
     if ext not in recordings.AUDIO_TYPES:
         raise ValueError(f"recording_url must end in one of {sorted(recordings.AUDIO_TYPES)}")
     path = f"{tmp}/recording{ext}"
@@ -116,7 +128,9 @@ def main() -> None:
     log.info("worker ready")
     if settings.embed_model:
         log.info("semantic search: embedding transcripts with '%s' via %s", settings.embed_model, settings.ollama_url)
-    next_purge = next_embed = 0.0
+    if meet.configured(settings):
+        log.info("Google Meet: importing transcripts every %ds", settings.meet_poll_s)
+    next_purge = next_embed = next_meet = 0.0
     while True:
         if time.monotonic() >= next_purge:
             try:
@@ -126,6 +140,12 @@ def main() -> None:
             next_purge = time.monotonic() + PURGE_EVERY_S
         if process_one(settings, asr):
             continue
+        if meet.configured(settings) and time.monotonic() >= next_meet:
+            try:
+                meet.sync_all(settings)
+            except Exception:  # the database or Google down: transcription must carry on
+                log.exception("Google Meet sync failed; retrying next round")
+            next_meet = time.monotonic() + settings.meet_poll_s
         if settings.embed_model and time.monotonic() >= next_embed:  # transcription goes first
             try:
                 if embed_one(settings):

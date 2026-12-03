@@ -16,6 +16,34 @@ from ..registry import register
 _LINE = re.compile(r"^\[(?:(\d+):)?(\d{1,2}):(\d{2})\]\s*([^:\[\]]{1,40}):\s*(.+)$")
 
 
+_CUE = re.compile(r"^(?:(\d+):)?(\d{2}):(\d{2})\.\d{3}\s+-->")
+
+
+def vtt_to_text(vtt: str) -> str:
+    """A WebVTT transcript (as Zoom writes it: "Name: words" cues) in the `[mm:ss] Speaker: text` format.
+    Cues without a "Name:" prefix are given the speaker "Speaker"."""
+    out: list[str] = []
+    start: str | None = None  # set from a timing line; cleared by the blank line that ends the cue
+    first = False
+    for raw in vtt.splitlines():
+        line = raw.strip()
+        cue = _CUE.match(line)
+        if cue:
+            h, m, s = cue.groups()
+            start, first = (f"{int(h)}:{m}:{s}" if h and int(h) else f"{m}:{s}"), True
+        elif not line:
+            start = None
+        elif start is not None and first:
+            speaker, sep, words = line.partition(": ")
+            if not sep or not _LINE.match(f"[00:00] {line}"):
+                speaker, words = "Speaker", line
+            out.append(f"[{start}] {speaker.strip()}: {words.strip()}")
+            first = False
+        elif start is not None:
+            out[-1] += f" {line}"
+    return "\n".join(out)
+
+
 @register("asr", "text")
 class TextTranscriptParser:
     name = "text"
