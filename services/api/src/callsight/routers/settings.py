@@ -1,0 +1,106 @@
+"""Organization settings and access management endpoints."""
+
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from .. import auth, store
+from ..auth import Principal
+from ..config import Settings
+from ..deps import database_url, require_admin, require_key
+from ..schemas import AdminGrant, KeyCreate, OrgSettings
+
+router = APIRouter(prefix="/v1", tags=["settings"])
+
+
+@router.get("/settings")
+def get_settings(principal: Principal = Depends(require_key)) -> OrgSettings:
+    """This organization's settings."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        return OrgSettings(
+            competitors=list(store.org_competitors(conn, principal.org_id)),
+            trackers=store.org_trackers(conn, principal.org_id),
+        )
+
+
+@router.put("/settings")
+def put_settings(body: OrgSettings, principal: Principal = Depends(require_key)) -> OrgSettings:
+    """Replace the settings sent; ones left out are kept. Competitors apply to calls analyzed from now
+    on; trackers apply at once, to every call."""
+    changes: dict = {}
+    with store.connect(database_url(Settings.from_env())) as conn:
+        if body.competitors is not None:
+            changes["competitors"] = list(dict.fromkeys(body.competitors))  # keep order, drop duplicates
+            store.set_org_competitors(conn, principal.org_id, changes["competitors"])
+        if body.trackers is not None:
+            names = [t.name.lower() for t in body.trackers]
+            if len(set(names)) != len(names):
+                raise HTTPException(status_code=422, detail="Tracker names must be unique")
+            changes["trackers"] = [{"name": t.name, "phrases": list(dict.fromkeys(t.phrases))} for t in body.trackers]
+            store.set_org_trackers(conn, principal.org_id, changes["trackers"])
+        store.audit(conn, principal.org_id, principal.actor, "settings.update", None, changes)
+        return OrgSettings(
+            competitors=list(store.org_competitors(conn, principal.org_id)),
+            trackers=store.org_trackers(conn, principal.org_id),
+        )
+
+
+@router.get("/access")
+def access(principal: Principal = Depends(require_key)) -> dict:
+    """This organization's API keys, allowed sign-in domains, admins and recent sign-ins."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        return store.access_overview(conn, principal.org_id)
+
+
+@router.post("/keys", status_code=201)
+def create_key(body: KeyCreate, principal: Principal = Depends(require_admin)) -> dict:
+    """Admins: create an API key. The key is in this response only; just its hash is stored."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        key, key_id = auth.add_key(conn, principal.org_id, body.name, body.admin, principal.actor)
+    return {"id": key_id, "name": body.name, "admin": body.admin, "key": key}
+
+
+@router.delete("/keys/{key_id}", status_code=204)
+def revoke_key(key_id: UUID, principal: Principal = Depends(require_admin)) -> None:
+    """Admins: revoke an API key at once. Revoking the key you are using signs you out."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        if auth.revoke_key_id(conn, principal.org_id, key_id, principal.actor) is None:
+            raise HTTPException(status_code=404, detail="No such active key")
+
+
+@router.delete("/domains/{domain}", status_code=204)
+def remove_domain(domain: str, principal: Principal = Depends(require_admin)) -> None:
+    """Admins: stop sign-in for one of this organization's domains. Adding a domain stays on the
+    command line (allow-domain): a domain decides who joins, so the server operator grants it."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        if not auth.remove_org_domain(conn, principal.org_id, domain, principal.actor):
+            raise HTTPException(status_code=404, detail="Not one of this organization's domains")
+
+
+@router.post("/admins", status_code=201)
+def grant_admin(body: AdminGrant, principal: Principal = Depends(require_admin)) -> dict:
+    """Admins: make someone who signs in with SSO an admin of this organization."""
+    try:
+        email = auth.normalize_email(body.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with store.connect(database_url(Settings.from_env())) as conn:
+        auth.set_email_admin(conn, principal.org_id, email, True, principal.actor)
+    return {"email": email}
+
+
+@router.delete("/admins/{email}", status_code=204)
+def revoke_admin(email: str, principal: Principal = Depends(require_admin)) -> None:
+    """Admins: remove another person's admin role. You cannot remove your own, so an org that has
+    a signed-in admin always keeps one."""
+    try:
+        email = auth.normalize_email(email)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="No such admin") from exc
+    if principal.actor == f"user:{email}":
+        raise HTTPException(status_code=400, detail="You cannot remove your own admin role")
+    with store.connect(database_url(Settings.from_env())) as conn:
+        if not auth.set_email_admin(conn, principal.org_id, email, False, principal.actor):
+            raise HTTPException(status_code=404, detail="No such admin")

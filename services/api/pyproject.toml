@@ -19,6 +19,8 @@ dependencies = [
   "authlib>=1.3",
   "httpx>=0.27",
   "itsdangerous>=2.1",
+  # Encrypts stored Google Meet tokens (already pulled in by Authlib).
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -36,7 +38,7 @@ callsight = "callsight.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-callsight = ["migrations/*.sql", "static/*", "demo/*.txt"]
+callsight = ["migrations/*.sql", "static/*", "static/assets/*", "demo/*.txt"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

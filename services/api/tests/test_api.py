@@ -73,3 +73,23 @@ def test_uploads_are_authenticated_before_the_body_is_read(monkeypatch):
 
     res = client.post("/v1/calls/upload", content=body(), headers={"content-type": "multipart/form-data; boundary=b"})
     assert res.status_code == 401 and read == []  # rejected without consuming the upload
+
+
+def test_ui_serves_built_react_assets():
+    import re
+
+    res = client.get("/")
+    assert res.status_code == 200
+    assert '<div id="root"></div>' in res.text
+    assets = re.findall(r'/(assets/[^"\']+)', res.text)
+    assert assets, "built index.html should reference JS/CSS assets"
+    for asset in assets:
+        asset_res = client.get(f"/{asset}")
+        assert asset_res.status_code == 200
+
+
+def test_cors_origins_setting():
+    from callsight.config import Settings
+
+    cfg = Settings.from_env({"CALLSIGHT_CORS_ORIGINS": "http://localhost:5173, https://app.example.com"})
+    assert cfg.cors_origins == ("http://localhost:5173", "https://app.example.com")

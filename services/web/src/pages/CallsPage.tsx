@@ -1,0 +1,377 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { downloadCallsCsv } from "../api/client";
+import { api } from "../api/endpoints";
+import { AddCallPanel } from "../components/AddCallPanel";
+import { Chip } from "../components/Chip";
+import { StatusTag } from "../components/StatusTag";
+import { useAuth } from "../context/AuthContext";
+import type { CallStatus, CallSummary, SearchHit } from "../types/api";
+import { fmtDate, fmtTime, shortId } from "../utils/format";
+
+// Kept across route visits so Back from a search hit returns to the same results.
+const savedSearch = { q: "", meaning: false };
+
+export function CallsPage() {
+  const { me, handleAuthError } = useAuth();
+  const navigate = useNavigate();
+
+  const [query, setQuery] = useState(savedSearch.q);
+  const [debouncedQuery, setDebouncedQuery] = useState(savedSearch.q);
+  const [meaningMode, setMeaningMode] = useState(() => (me?.semantic_search ? savedSearch.meaning : false));
+  const [statusFilter, setStatusFilter] = useState<CallStatus | "">("");
+  const [showAdd, setShowAdd] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [calls, setCalls] = useState<CallSummary[] | null>(null);
+  const [callsError, setCallsError] = useState<string | null>(null);
+
+  const [hits, setHits] = useState<SearchHit[] | null>(null);
+  const [pendingIndexCount, setPendingIndexCount] = useState(0);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const pollRef = useRef<number | null>(null);
+  const autoOpenedEmpty = useRef(false);
+
+  const effectiveMeaning = Boolean(me?.semantic_search) && meaningMode;
+
+  useEffect(() => {
+    savedSearch.q = query;
+    const t = window.setTimeout(() => setDebouncedQuery(query), 300);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  useEffect(() => {
+    savedSearch.meaning = meaningMode;
+  }, [meaningMode]);
+
+  const loadCalls = useCallback(async () => {
+    if (pollRef.current !== null) {
+      window.clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+    try {
+      const list = await api.listCalls({ q: debouncedQuery, status: statusFilter, limit: 200 });
+      setCalls(list);
+      setCallsError(null);
+      const filtered = Boolean(debouncedQuery.trim() || statusFilter);
+      if (!list.length && !filtered && !autoOpenedEmpty.current) {
+        autoOpenedEmpty.current = true;
+        setShowAdd(true);
+      }
+      if (list.some((c) => c.status === "queued" || c.status === "processing")) {
+        pollRef.current = window.setTimeout(() => {
+          void loadCalls();
+        }, 4000);
+      }
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setCallsError(err instanceof Error ? err.message : "Failed to load calls");
+      }
+    }
+  }, [debouncedQuery, statusFilter, handleAuthError]);
+
+  const loadLines = useCallback(async () => {
+    if (pollRef.current !== null) {
+      window.clearTimeout(pollRef.current);
+      pollRef.current = null;
+    }
+    const q = debouncedQuery.trim();
+    if (!q) {
+      setHits([]);
+      setPendingIndexCount(0);
+      setSearchError(null);
+      return;
+    }
+    try {
+      const res = await api.searchMeaning(q, 30);
+      setHits(res.results);
+      setPendingIndexCount(res.calls_pending);
+      setSearchError(null);
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setSearchError(err instanceof Error ? err.message : "Search failed");
+      }
+    }
+  }, [debouncedQuery, handleAuthError]);
+
+  useEffect(() => {
+    if (effectiveMeaning) {
+      void loadLines();
+    } else {
+      void loadCalls();
+    }
+    return () => {
+      if (pollRef.current !== null) {
+        window.clearTimeout(pollRef.current);
+        pollRef.current = null;
+      }
+    };
+  }, [effectiveMeaning, loadCalls, loadLines]);
+
+  const handleExportCsv = async () => {
+    setExportBusy(true);
+    setActionError(null);
+    try {
+      const params = new URLSearchParams();
+      if (query.trim()) params.set("q", query.trim());
+      if (statusFilter) params.set("status", statusFilter);
+      const blob = await downloadCallsCsv(params);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `callsight-calls-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setActionError(err instanceof Error ? err.message : "Export failed");
+      }
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
+  let countLabel = "";
+  if (effectiveMeaning) {
+    if (debouncedQuery.trim() && hits) {
+      const pending = pendingIndexCount
+        ? ` · ${pendingIndexCount} ${pendingIndexCount === 1 ? "call" : "calls"} still being indexed`
+        : "";
+      countLabel = `closest ${hits.length} lines${pending}`;
+    }
+  } else if (calls) {
+    const filtered = Boolean(debouncedQuery.trim() || statusFilter);
+    countLabel = filtered ? `${calls.length} matching` : `${calls.length} total`;
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>Calls</h1>
+        {countLabel && <span className="count">{countLabel}</span>}
+        <span className="spacer" />
+        {!effectiveMeaning && (
+          <button
+            className="btn"
+            type="button"
+            disabled={exportBusy}
+            title="Calls and insights matching the current search, as CSV"
+            onClick={handleExportCsv}
+          >
+            Export CSV
+          </button>
+        )}
+        <button
+          className="btn primary"
+          type="button"
+          aria-expanded={showAdd}
+          onClick={() => setShowAdd((prev) => !prev)}
+        >
+          {showAdd ? "Close" : "+ Add a call"}
+        </button>
+      </div>
+
+      {actionError && <p className="error">{actionError}</p>}
+
+      {showAdd && (
+        <AddCallPanel
+          onAdded={() => {
+            if (!effectiveMeaning) void loadCalls();
+          }}
+        />
+      )}
+
+      <section className="panel">
+        <div className="toolbar">
+          <input
+            type="search"
+            aria-label="Search calls"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={
+              effectiveMeaning
+                ? "Describe what was said, e.g. “they need their boss to sign off”"
+                : "Search call names and what was said…"
+            }
+          />
+          {me?.semantic_search && (
+            <div className="seg-ctl" role="group" aria-label="Search by">
+              <button
+                type="button"
+                aria-pressed={!meaningMode}
+                title="Match call names and exact words"
+                onClick={() => setMeaningMode(false)}
+              >
+                Words
+              </button>
+              <button
+                type="button"
+                aria-pressed={meaningMode}
+                title="Find lines that say the same thing in other words"
+                onClick={() => setMeaningMode(true)}
+              >
+                Meaning
+              </button>
+            </div>
+          )}
+          {!effectiveMeaning && (
+            <select
+              aria-label="Filter by status"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as CallStatus | "")}
+            >
+              <option value="">All statuses</option>
+              <option value="done">done</option>
+              <option value="queued">queued</option>
+              <option value="processing">processing</option>
+              <option value="failed">failed</option>
+            </select>
+          )}
+        </div>
+
+        <div className="table-wrapper" role="region" tabIndex={0} aria-label="Calls table">
+          {effectiveMeaning ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Call</th>
+                  <th>What was said</th>
+                </tr>
+              </thead>
+              <tbody>
+                {searchError ? (
+                  <tr>
+                    <td colSpan={2} className="error">
+                      {searchError}
+                    </td>
+                  </tr>
+                ) : !debouncedQuery.trim() ? (
+                  <tr>
+                    <td colSpan={2} className="empty">
+                      Type what you're looking for. Lines that mean the same thing match, even in different words.
+                    </td>
+                  </tr>
+                ) : !hits ? (
+                  <tr>
+                    <td colSpan={2} className="empty">
+                      Searching…
+                    </td>
+                  </tr>
+                ) : !hits.length ? (
+                  <tr>
+                    <td colSpan={2} className="empty">
+                      {pendingIndexCount
+                        ? "Calls are still being indexed for search. Try again in a minute."
+                        : "No calls to search yet."}
+                    </td>
+                  </tr>
+                ) : (
+                  hits.map((h) => {
+                    const target = `/calls/${encodeURIComponent(h.call_id)}?line=${h.idx}`;
+                    return (
+                      <tr
+                        key={`${h.call_id}-${h.idx}`}
+                        className="clickable"
+                        onClick={(e) => {
+                          if (!(e.target as HTMLElement).closest("a")) navigate(target);
+                        }}
+                      >
+                        <td>
+                          <Link className="callname" to={target}>
+                            {h.call_name || shortId(h.call_id)}
+                          </Link>
+                          <span className="sub">{fmtTime(h.start_s)}</span>
+                        </td>
+                        <td>
+                          <strong>{`${h.speaker}: `}</strong>
+                          {h.text}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Call</th>
+                  <th>Status</th>
+                  <th className="hide-sm">Length</th>
+                  <th>Insights</th>
+                  <th className="hide-sm">Score</th>
+                  <th className="hide-sm">Added</th>
+                </tr>
+              </thead>
+              <tbody>
+                {callsError ? (
+                  <tr>
+                    <td colSpan={6} className="error">
+                      {callsError}
+                    </td>
+                  </tr>
+                ) : !calls ? (
+                  <tr>
+                    <td colSpan={6} className="empty">
+                      Loading…
+                    </td>
+                  </tr>
+                ) : !calls.length ? (
+                  <tr>
+                    <td colSpan={6} className="empty">
+                      {debouncedQuery.trim() || statusFilter
+                        ? "No calls match."
+                        : "No calls yet. Add one to see its insights."}
+                    </td>
+                  </tr>
+                ) : (
+                  calls.map((c) => {
+                    const target = `/calls/${encodeURIComponent(c.id)}`;
+                    return (
+                      <tr
+                        key={c.id}
+                        className="clickable"
+                        onClick={(e) => {
+                          if (!(e.target as HTMLElement).closest("a")) navigate(target);
+                        }}
+                      >
+                        <td>
+                          <Link className="callname" to={target}>
+                            {c.external_id || shortId(c.id)}
+                          </Link>
+                          <span className="sub">{c.source}</span>
+                        </td>
+                        <td>
+                          <StatusTag status={c.status} />
+                        </td>
+                        <td className="hide-sm">{c.duration_s == null ? "–" : fmtTime(c.duration_s)}</td>
+                        <td>
+                          {c.status !== "done" ? (
+                            <span className="meta">–</span>
+                          ) : (
+                            <span>
+                              {c.high_count > 0 && <Chip severity="high">{`${c.high_count} high`}</Chip>}
+                              {c.medium_count > 0 && <Chip severity="medium">{`${c.medium_count} med`}</Chip>}
+                              <span className="meta">
+                                {c.high_count || c.medium_count ? `${c.insight_count} total` : `${c.insight_count} notes`}
+                              </span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="hide-sm">{c.score == null ? "–" : String(c.score)}</td>
+                        <td className="hide-sm meta">{fmtDate(c.created_at)}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}
