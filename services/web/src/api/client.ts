@@ -1,28 +1,15 @@
-const KEY_STORE = "callsight.apiKey";
 const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/$/, "");
 
-let sessionKey = "";
-
-export function getApiKey(): string {
+export function clearLegacyKey(): void {
   try {
-    return localStorage.getItem(KEY_STORE) || sessionKey;
+    localStorage.removeItem("callsight.apiKey");
   } catch {
-    return sessionKey;
-  }
-}
-
-export function setApiKey(key: string): void {
-  sessionKey = key;
-  try {
-    if (key) localStorage.setItem(KEY_STORE, key);
-    else localStorage.removeItem(KEY_STORE);
-  } catch {
-    // Ignore storage errors (e.g. private mode restrictions)
+    // Storage can be unavailable in private browsing.
   }
 }
 
 export class AuthError extends Error {
-  constructor(message = "Your API key is missing or no longer valid.") {
+  constructor(message = "Your session has expired. Sign in again.") {
     super(message);
     this.name = "AuthError";
   }
@@ -36,8 +23,6 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   // The CSRF header lets the server accept writes authenticated by the sign-in cookie.
   const headers = new Headers(options.headers);
   headers.set("x-callsight-csrf", "1");
-  const key = getApiKey();
-  if (key) headers.set("authorization", `Bearer ${key}`);
 
   const res = await fetch(apiUrl(path), {
     ...options,
@@ -45,7 +30,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     headers,
   });
   if (res.status === 401) {
-    throw new AuthError("Your API key is missing or no longer valid.");
+    throw new AuthError("Your session has expired. Sign in again.");
   }
 
   // FastAPI labels empty 204 replies as JSON, so don't parse those.
@@ -68,15 +53,13 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
 export async function downloadCallsCsv(params: URLSearchParams): Promise<Blob> {
   const headers = new Headers();
-  const key = getApiKey();
-  if (key) headers.set("authorization", `Bearer ${key}`);
 
   const res = await fetch(apiUrl(`/v1/export/calls.csv?${params.toString()}`), {
     credentials: "include",
     headers,
   });
   if (res.status === 401) {
-    throw new AuthError("Your API key is missing or no longer valid.");
+    throw new AuthError("Your session has expired. Sign in again.");
   }
   if (!res.ok) {
     throw new Error(`Export failed (HTTP ${res.status})`);

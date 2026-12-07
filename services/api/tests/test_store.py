@@ -60,7 +60,7 @@ def _other_org_client(monkeypatch):
     from callsight.api import app
 
     with store.connect(DB_URL) as conn:
-        key = auth.create_key(conn, f"pytest-other-{uuid.uuid4().hex[:8]}", "intruder")
+        key = auth.create_key(conn, f"pytest-other-{uuid.uuid4().hex[:8]}", "intruder", admin=True)
     return TestClient(app, headers={"authorization": f"Bearer {key}"}), key
 
 
@@ -305,7 +305,7 @@ def _fresh_org_client(monkeypatch, prefix):
 
     monkeypatch.setenv("CALLSIGHT_DATABASE_URL", DB_URL)
     with store.connect(DB_URL) as conn:
-        key = auth.create_key(conn, f"{prefix}-{uuid.uuid4().hex[:8]}", "t")
+        key = auth.create_key(conn, f"{prefix}-{uuid.uuid4().hex[:8]}", "t", admin=True)
     return TestClient(app, headers={"authorization": f"Bearer {key}"})
 
 
