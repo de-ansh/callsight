@@ -10,7 +10,6 @@ sign in is decided here: a *verified* email whose domain an admin linked to an o
 from __future__ import annotations
 
 import logging
-import time
 from urllib.parse import quote
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
@@ -21,7 +20,7 @@ from . import auth, store
 from .config import GOOGLE_ISSUER, Settings
 
 log = logging.getLogger("callsight.sso")
-SESSION_KEY = "user"
+SESSION_KEY = "session_token"
 SESSION_HOURS = 8
 router = APIRouter(include_in_schema=False)
 _clients: dict[tuple[str, str], OAuth] = {}
@@ -52,16 +51,42 @@ def _back_to_ui(error: str | None = None) -> RedirectResponse:
 
 def session_principal(request: Request) -> auth.Principal | None:
     """The signed-in user's organization, if the session is valid and their domain is still allowed."""
-    user = (request.scope.get("session") or {}).get(SESSION_KEY)
-    if not user or user.get("exp", 0) < time.time():
+    token = (request.scope.get("session") or {}).get(SESSION_KEY)
+    if not token:
         return None
     settings = Settings.from_env()
     with store.connect(settings.database_url) as conn:
-        org_id = auth.org_for_email(conn, user["email"])  # removing a domain revokes its sessions at once
-        if org_id is None or str(org_id) != user.get("org_id"):
-            return None
-        admin = auth.is_email_admin(conn, org_id, user["email"])  # checked per request, so removal is immediate
-    return auth.Principal(org_id, f"user:{user['email']}", admin)
+        return auth.browser_principal(conn, token=token)
+
+
+def _replace_session(request: Request, conn, org_id, **identity) -> None:
+    old = request.session.get(SESSION_KEY)
+    if old:
+        auth.end_browser_session(conn, old)
+    token = auth.start_browser_session(conn, org_id, SESSION_HOURS, **identity)
+    request.session.clear()
+    request.session[SESSION_KEY] = token
+
+
+@router.post("/auth/key", status_code=204)
+def sign_in_with_key(request: Request) -> Response:
+    settings = Settings.from_env()
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Browser sessions require a database")
+    if request.headers.get("x-callsight-csrf") != "1":
+        raise HTTPException(status_code=403, detail="Missing X-Callsight-CSRF header")
+    header = request.headers.get("authorization", "")
+    key = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if not key:
+        raise HTTPException(status_code=401, detail="Enter a valid workspace API key")
+    with store.connect(settings.database_url) as conn:
+        principal = auth.principal_for_key(conn, key)
+        if principal is None:
+            raise HTTPException(status_code=401, detail="Invalid, expired, or revoked API key")
+        if principal.purpose != "workspace":
+            raise HTTPException(status_code=403, detail="This integration key cannot sign in to the workspace")
+        _replace_session(request, conn, principal.org_id, key_id=principal.key_id)
+    return Response(status_code=204)
 
 
 @router.get("/auth/config")
@@ -98,12 +123,17 @@ async def callback(request: Request):
             log.info("sign-in refused for %s: domain not allowed", email)
             return _back_to_ui(f"{email.rpartition('@')[2]} is not allowed to sign in. Ask your administrator.")
         store.audit(conn, org_id, f"user:{email}", "user.sign_in", email)
-    request.session.clear()  # a fresh session on every sign-in
-    request.session[SESSION_KEY] = {"email": email, "org_id": str(org_id), "exp": int(time.time()) + SESSION_HOURS * 3600}
+        _replace_session(request, conn, org_id, email=email)
     return RedirectResponse("/", status_code=303)
 
 
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request) -> Response:
+    token = request.session.get(SESSION_KEY)
+    if token:
+        if request.headers.get("x-callsight-csrf") != "1":
+            raise HTTPException(status_code=403, detail="Missing X-Callsight-CSRF header")
+        with store.connect(Settings.from_env().database_url) as conn:
+            auth.end_browser_session(conn, token)
     request.session.clear()
     return Response(status_code=204)

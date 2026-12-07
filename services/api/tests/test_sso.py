@@ -2,7 +2,6 @@
 a real browser sign-in against Dex is checked separately."""
 
 import os
-import time
 import uuid
 
 import pytest
@@ -84,6 +83,10 @@ def test_verified_email_at_allowed_domain_signs_in(provider, domain):
     assert me["actor"] == f"user:alice@{domain}"
     created = browser.post("/v1/analyze", json={"transcript": TRANSCRIPT}, headers={"x-callsight-csrf": "1"})
     assert created.status_code == 200
+    assert browser.get("/v1/audit").status_code == 403
+    org_id, _ = _org_of(domain)
+    with store.connect(DB_URL) as conn:
+        auth.set_email_admin(conn, org_id, f"alice@{domain}", True, "test")
     assert any(r["action"] == "user.sign_in" for r in browser.get("/v1/audit").json())
     assert any(r["actor"] == f"user:alice@{domain}" and r["action"] == "call.create" for r in browser.get("/v1/audit").json())
 
@@ -126,14 +129,18 @@ def test_removing_the_domain_ends_sessions_and_logout_works(provider, domain):
     assert browser.get("/v1/calls").status_code == 401  # old session was for the old org
 
     browser, _ = sign_in(provider, f"erin@{domain}")
-    assert browser.post("/auth/logout").status_code == 204
+    copied = TestClient(app, cookies=dict(browser.cookies))
+    assert browser.post("/auth/logout").status_code == 403
+    assert browser.post("/auth/logout", headers=CSRF).status_code == 204
+    assert copied.get("/v1/calls").status_code == 401
     assert browser.get("/v1/calls").status_code == 401
 
 
-def test_sessions_expire(provider, domain, monkeypatch):
+def test_sessions_expire(provider, domain):
     browser, _ = sign_in(provider, f"finn@{domain}")
-    real = time.time
-    monkeypatch.setattr(sso.time, "time", lambda: real() + sso.SESSION_HOURS * 3600 + 5)
+    org_id, _ = _org_of(domain)
+    with store.connect(DB_URL) as conn:
+        conn.execute("UPDATE browser_sessions SET expires_at = now() WHERE org_id = %s", (org_id,))
     assert browser.get("/v1/calls").status_code == 401
 
 
@@ -215,7 +222,8 @@ def test_admin_key_creates_and_revokes_keys(provider, domain):
     assert made["name"] == "ci-bot" and made["key"].startswith("cs_")
     bot = _as(made["key"])
     assert bot.get("/auth/me").json() == {"actor": "key:ci-bot", "org_id": str(org), "admin": False,
-                                          "semantic_search": False}
+                                          "semantic_search": False, "subject": f"api-key:{made['id']}",
+                                          "key_purpose": "workspace"}
 
     access = boss.get("/v1/access")
     assert made["key"] not in access.text and auth.hash_key(made["key"]) not in access.text
@@ -274,6 +282,12 @@ def test_admin_cli_roles(domain, monkeypatch, capsys):
     monkeypatch.setenv("CALLSIGHT_DATABASE_URL", DB_URL)
     assert admin.main(["create-key", "--org", name, "--name", "ops", "--admin"]) == 0
     assert _as(capsys.readouterr().out.strip()).get("/auth/me").json()["admin"] is True
+    assert admin.main(["create-key", "--org", name, "--name", "report", "--purpose", "read",
+                       "--expires-in-days", "90"]) == 0
+    read_key = capsys.readouterr().out.strip()
+    with store.connect(DB_URL) as conn:
+        read_principal = auth.principal_for_key(conn, read_key)
+    assert read_principal is not None and read_principal.purpose == "read" and not read_principal.admin
     assert admin.main(["grant-admin", "--org", name, "--email", f"Max@{domain}"]) == 0
     assert admin.main(["grant-admin", "--org", "no-such-org-xyz", "--email", f"max@{domain}"]) == 1
     assert admin.main(["grant-admin", "--org", name, "--email", "nope"]) == 2
@@ -284,8 +298,11 @@ def test_admin_cli_roles(domain, monkeypatch, capsys):
     assert admin.main(["revoke-admin", "--org", name, "--email", f"max@{domain}"]) == 1
 
 
-def test_existing_keys_stay_members(client):
-    assert client.get("/auth/me").json()["admin"] is False
+def test_existing_keys_stay_members(client, org):
+    with store.connect(DB_URL) as conn:
+        key = auth.create_key(conn, org["name"], "existing-member")
+    me = _as(key).get("/auth/me").json()
+    assert me["admin"] is False and me["key_purpose"] == "workspace"
 
 
 def test_google_client_doubles_as_sign_in_unless_another_provider_is_set():

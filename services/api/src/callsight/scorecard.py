@@ -7,7 +7,7 @@ not been validated against outcomes; treat the score as a coaching prompt, not a
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
 from .models import Insight, Transcript
 
@@ -57,7 +57,27 @@ RUBRIC = (
 )
 
 
-def score(stats: dict[str, Any], insights: list[Insight]) -> dict[str, Any]:
+DEFAULT_WEIGHTS = {key: weight for key, _, weight in RUBRIC}
+GUIDANCE = {
+    "talk_share": "Full points at 35–55% rep talk time. Points taper to zero at 15% and 80%.",
+    "monologue": "Full points at 60 seconds or less. Points taper to zero at 180 seconds.",
+    "questions": "The target is 0.3 questions per minute, with a minimum of 2 and a maximum of 12.",
+    "interactivity": "Full points at 3 speaker switches per minute. Fewer switches earn partial points.",
+    "next_step": "Full points when the analysis finds an agreed next step.",
+}
+
+
+def rubric_settings(weights: Mapping[str, int] | None) -> dict[str, Any]:
+    active = DEFAULT_WEIGHTS if weights is None else weights
+    return {"criteria": [
+        {"key": key, "label": label, "description": GUIDANCE[key], "weight": active[key], "default_weight": default}
+        for key, label, default in RUBRIC
+    ]}
+
+
+def score(
+    stats: dict[str, Any], insights: list[Insight], *, weights: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
     """The rubric applied to `stats`: total 0-100 and each item's points."""
     if not stats:
         return {}
@@ -71,13 +91,27 @@ def score(stats: dict[str, Any], insights: list[Insight]) -> dict[str, Any]:
         "interactivity": _ramp(stats["switches_per_min"], 3, 0),
         "next_step": 1.0 if "next_step" in kinds else 0.0,
     }
-    items = [{"key": k, "label": label, "weight": w, "points": round(w * fractions[k])} for k, label, w in RUBRIC]
+    active = DEFAULT_WEIGHTS if weights is None else weights
+    explanations = {
+        **GUIDANCE,
+        "questions": f'{stats["questions"]} asked. Target for this call is {question_target:g}.',
+        "next_step": "An agreed next step was found." if "next_step" in kinds else "No agreed next step was found.",
+    }
+    items = [
+        {
+            "key": key, "label": label, "weight": active[key], "points": round(active[key] * fractions[key]),
+            "explanation": explanations[key],
+        }
+        for key, label, _ in RUBRIC
+    ]
     return {"score": sum(i["points"] for i in items), "rubric": items}
 
 
-def scorecard(transcript: Transcript, rep: str | None, insights: list[Insight]) -> dict[str, Any]:
+def scorecard(
+    transcript: Transcript, rep: str | None, insights: list[Insight], *, weights: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
     """Stats plus score in one dict, as stored on the call (`calls.stats`)."""
     if not transcript.segments:
         return {}
     stats = call_stats(transcript, rep if rep in transcript.speakers else transcript.speakers[0])
-    return {**stats, **score(stats, insights)}
+    return {**stats, **score(stats, insights, weights=weights)}

@@ -18,13 +18,17 @@ describe("Callsight React UI", () => {
   });
 
   it("shows sign-in form when unauthenticated and signs in with an API key", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    let session = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
+      if (url === "/auth/key" && init?.method === "POST") {
+        session = new Headers(init.headers).get("authorization") === "Bearer cs_test_secret";
+        return new Response(null, { status: session ? 204 : 401 });
+      }
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
       if (url === "/auth/config") return jsonResponse({ sso: false, google: false });
       if (url === "/auth/me") {
-        const key = localStorage.getItem("callsight.apiKey");
-        if (!key) return jsonResponse({ detail: "Unauthorized" }, 401);
+        if (!session) return jsonResponse({ detail: "Unauthorized" }, 401);
         return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: true, semantic_search: false });
       }
       if (url.startsWith("/v1/calls")) {
@@ -57,6 +61,7 @@ describe("Callsight React UI", () => {
     expect(await screen.findByText("acme-intro")).toBeInTheDocument();
     expect(screen.getByText("1 high")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalled();
+    expect(localStorage.getItem("callsight.apiKey")).toBeNull();
   });
 
   it("shows overview metrics, links to flagged calls, and opens the add call form", async () => {
@@ -241,8 +246,62 @@ describe("Callsight React UI", () => {
     expect(within(row).getByRole("link", { name: "Renewal recording" })).toHaveAttribute("href", "#/calls/call-1");
   });
 
+  it("validates scorecard totals and saves or restores the default weights", async () => {
+    window.location.hash = "#/settings";
+    const criteria = [
+      { key: "talk_share", label: "Talk share", default_weight: 25 },
+      { key: "monologue", label: "Monologue", default_weight: 20 },
+      { key: "questions", label: "Questions", default_weight: 20 },
+      { key: "interactivity", label: "Interactivity", default_weight: 15 },
+      { key: "next_step", label: "Next step", default_weight: 20 },
+    ];
+    let active: Record<string, number> | null = null;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:manager", org_id: "score-org", admin: true, semantic_search: false });
+      }
+      if (url === "/v1/settings") return jsonResponse({ competitors: [], trackers: [] });
+      if (url === "/v1/settings/scorecard") {
+        if (init?.method === "PUT") active = JSON.parse(String(init.body)).weights;
+        return jsonResponse({
+          criteria: criteria.map((item) => ({
+            ...item, description: item.label + " guidance", weight: active?.[item.key] ?? item.default_weight,
+          })),
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+    const card = await screen.findByRole("region", { name: "Call scorecard" });
+    const talk = await within(card).findByRole("spinbutton", { name: "Talk share" });
+    const next = within(card).getByRole("spinbutton", { name: "Next step" });
+    const save = within(card).getByRole("button", { name: "Save weights" });
+    await userEvent.clear(talk);
+    await userEvent.type(talk, "0");
+    expect(save).toBeDisabled();
+    await userEvent.clear(next);
+    await userEvent.type(next, "45");
+    await userEvent.click(save);
+    expect(await within(card).findByText("Scorecard saved.")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith("/v1/settings/scorecard", expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ weights: {
+        talk_share: 0, monologue: 20, questions: 20, interactivity: 15, next_step: 45,
+      } }),
+    }));
+
+    await userEvent.click(within(card).getByRole("button", { name: "Use default weights" }));
+    expect(talk).toHaveValue(25);
+    await userEvent.click(save);
+    expect(await within(card).findByText("Scorecard saved.")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith("/v1/settings/scorecard", expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ weights: null }),
+    }));
+  });
+
   it("renders call detail, highlights evidence on click, and confirms delete via native dialog", async () => {
-    localStorage.setItem("callsight.apiKey", "cs_test");
     window.location.hash = "#/calls/call-123";
     let deleted = false;
 
@@ -335,7 +394,6 @@ describe("Callsight React UI", () => {
   });
 
   it("toggles Trends chart/table view and saves competitors in Settings", async () => {
-    localStorage.setItem("callsight.apiKey", "cs_test");
     window.location.hash = "#/trends";
     let savedCompetitors: string[] = [];
 
@@ -405,7 +463,6 @@ describe("Callsight React UI", () => {
   });
 
   it("submits pasted transcript from AddCallPanel and navigates to the new call", async () => {
-    localStorage.setItem("callsight.apiKey", "cs_test");
     let analyzedPayload: { call_id: string; transcript: string } | null = null;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -463,8 +520,41 @@ describe("Callsight React UI", () => {
     expect(analyzedPayload).toEqual({ call_id: "demo-call", transcript: "[00:00] Alex: Hello!" });
   });
 
+  it("creates a purpose-scoped API key with an expiry and reveals it once", async () => {
+    window.location.hash = "#/settings";
+    let createdPayload: unknown = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:admin", org_id: "org-1", admin: true, semantic_search: false });
+      }
+      if (url === "/v1/settings") return jsonResponse({ competitors: [], trackers: [] });
+      if (url === "/v1/settings/gemini") return jsonResponse({ configured: false, env_configured: false, model: "", default_model: "" });
+      if (url === "/v1/settings/scorecard") return jsonResponse({ criteria: [] });
+      if (url === "/v1/connectors") return jsonResponse({ zoom: { configured: false, webhook_url: "" }, google_meet: { configured: false, redirect_uri: "", connections: [] }, hubspot: { configured: false } });
+      if (url === "/v1/access") return jsonResponse({ keys: [], domains: [], admins: [], sign_ins: [] });
+      if (url === "/v1/keys" && init?.method === "POST") {
+        createdPayload = JSON.parse(String(init.body));
+        return jsonResponse({ key: "cs_secret_once", expires_at: "2027-03-07T00:00:00Z" }, 201);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+    await screen.findByRole("heading", { name: "Access" });
+    await userEvent.type(await screen.findByLabelText("Key name"), "Nightly import");
+    await userEvent.selectOptions(await screen.findByLabelText("Purpose"), "import");
+    await userEvent.selectOptions(await screen.findByLabelText("Expires in"), "90");
+    await userEvent.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(createdPayload).toEqual({ name: "Nightly import", purpose: "import", expires_in_days: 90 });
+    expect(await screen.findByLabelText("API key")).toHaveValue("cs_secret_once");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
+  });
+
   it("allows admins to save and remove an encrypted Gemini API key in Settings", async () => {
-    localStorage.setItem("callsight.apiKey", "cs_admin");
     window.location.hash = "#/settings";
     let geminiState = {
       configured: false,

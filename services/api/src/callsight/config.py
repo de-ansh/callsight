@@ -48,6 +48,7 @@ class Settings:
     meet_poll_s: int = 300  # how often the worker looks for new Meet transcripts
     cors_origins: tuple[str, ...] = ()  # explicit allowed origins when frontend runs on a separate host/port
     static_dir: str = ""  # override path to built frontend assets (defaults to package static/)
+    scorecard_weights: Mapping[str, int] | None = None  # loaded from the workspace
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":

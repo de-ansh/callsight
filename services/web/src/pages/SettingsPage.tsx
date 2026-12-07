@@ -6,12 +6,13 @@ import { CompetitorsCard } from "../components/settings/CompetitorsCard";
 import { ConnectorsCard } from "../components/settings/ConnectorsCard";
 import { GeminiCard } from "../components/settings/GeminiCard";
 import { ReanalyzeAllCard } from "../components/settings/ReanalyzeAllCard";
+import { ScorecardCard } from "../components/settings/ScorecardCard";
 import { TrackersCard } from "../components/settings/TrackersCard";
 import { useAuth } from "../context/AuthContext";
 import type { OrgSettings } from "../types/api";
 
 export function SettingsPage() {
-  const { handleAuthError } = useAuth();
+  const { me, handleAuthError } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [settings, setSettings] = useState<OrgSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +60,8 @@ export function SettingsPage() {
         <CompetitorsCard initialCompetitors={settings.competitors} />
         <TrackersCard initialTrackers={settings.trackers} />
         <GeminiCard />
-        <ReanalyzeAllCard />
+        <ScorecardCard />
+        {me?.admin && <ReanalyzeAllCard />}
         <ConnectorsCard meetResult={meetResult} />
         <AccessCard />
       </div>

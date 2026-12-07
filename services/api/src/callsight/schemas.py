@@ -5,7 +5,10 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from .auth import KeyPurpose
+from .scorecard import DEFAULT_WEIGHTS
 
 SpeakerName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -59,9 +62,26 @@ class OrgSettings(BaseModel):
     )
 
 
+class ScorecardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    weights: dict[str, Annotated[int, Field(strict=True, ge=0, le=100)]] | None = Field(
+        description="All built-in criterion weights (whole points summing to 100), or null to reset.",
+    )
+
+    @field_validator("weights")
+    @classmethod
+    def validate_weights(cls, weights: dict[str, int] | None) -> dict[str, int] | None:
+        if weights is not None and (weights.keys() != DEFAULT_WEIGHTS.keys() or sum(weights.values()) != 100):
+            raise ValueError("Supply every criterion and make the weights add up to 100")
+        return weights
+
+
 class KeyCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-    admin: bool = False
+    admin: bool = False  # legacy API clients; scoped keys never get this flag
+    purpose: KeyPurpose = "workspace"
+    expires_in_days: Annotated[int, Field(strict=True, ge=1, le=365)] = 30
 
 
 class AdminGrant(BaseModel):

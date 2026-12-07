@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timedelta, timezone
 
 from importlib.resources import files
 
@@ -27,6 +28,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--name", required=True, help="a label for the key, e.g. the person or system using it")
         if name == "create-key":
             p.add_argument("--admin", action="store_true", help="the key may manage keys, domains and admins in the UI")
+            p.add_argument("--purpose", choices=("workspace", "import", "read", "export"), default="workspace",
+                           help="access preset for the key (default: workspace)")
+            p.add_argument("--expires-in-days", type=int, default=30, metavar="DAYS",
+                           help="expire the key after 1–365 days (default: 30)")
     for name, verb in (("grant-admin", "make"), ("revoke-admin", "stop")):
         g = sub.add_parser(name, help=f"{verb} EMAIL (who signs in with SSO) an admin of ORG")
         g.add_argument("--org", default="default")
@@ -48,7 +53,17 @@ def main(argv: list[str] | None = None) -> int:
     migrate(settings.database_url)
     with store.connect(settings.database_url) as conn:
         if args.command == "create-key":
-            print(create_key(conn, args.org, args.name, admin=args.admin))
+            if not 1 <= args.expires_in_days <= 365:
+                print("error: --expires-in-days must be between 1 and 365", file=sys.stderr)
+                return 2
+            if args.admin and args.purpose != "workspace":
+                print("error: admin keys must use the workspace purpose", file=sys.stderr)
+                return 2
+            expires_at = datetime.now(timezone.utc) + timedelta(days=args.expires_in_days)
+            key = create_key(conn, args.org, args.name, admin=args.admin,
+                             purpose=args.purpose, expires_at=expires_at)
+            print(key)
+            print(f"Purpose: {args.purpose}; expires: {expires_at.isoformat()}", file=sys.stderr)
             print("Store this key now; it cannot be shown again.", file=sys.stderr)
         elif args.command in ("grant-admin", "revoke-admin"):
             grant = args.command == "grant-admin"
