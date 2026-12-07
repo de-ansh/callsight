@@ -190,7 +190,11 @@ describe("Callsight React UI", () => {
     expect(fetchMock).toHaveBeenCalledWith("/v1/calls/review-c1/review", expect.objectContaining({
       method: "PATCH", body: JSON.stringify({ assignee: "key:dev", due_on: "2026-12-10" }),
     }));
-    await userEvent.click(await screen.findByRole("button", { name: "Mark reviewed" }));
+    await waitFor(() => expect(row).not.toBeInTheDocument());
+    const savedRow = screen.getByRole("article", { name: "Renewal review" });
+    expect(within(savedRow).getByLabelText("Assigned to")).toHaveValue("key:dev");
+    expect(within(savedRow).getByLabelText("Follow-up date")).toHaveValue("2026-12-10");
+    await userEvent.click(within(savedRow).getByRole("button", { name: "Mark reviewed" }));
     expect(await screen.findByText("No calls are waiting for review.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /^Reviewed$/ }));
     expect(await screen.findByRole("button", { name: "Reopen review" })).toBeVisible();
