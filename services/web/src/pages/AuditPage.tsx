@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/endpoints";
+import { Chip } from "../components/Chip";
 import { useAuth } from "../context/AuthContext";
 import type { AuditEntry } from "../types/api";
-import { fmtDate, shortId } from "../utils/format";
+import { fmtDate, formatActor, shortId } from "../utils/format";
 
 function AuditTarget({ entry }: { entry: AuditEntry }) {
   if (!entry.target) return <span className="meta">–</span>;
@@ -13,7 +14,11 @@ function AuditTarget({ entry }: { entry: AuditEntry }) {
   if (entry.action === "call.delete") {
     return <span className="meta">{`${shortId(entry.target)} (deleted)`}</span>;
   }
-  return <Link to={`/calls/${encodeURIComponent(entry.target)}`}>{shortId(entry.target)}</Link>;
+  return (
+    <Link className="mono" to={`/calls/${encodeURIComponent(entry.target)}`}>
+      {shortId(entry.target)}
+    </Link>
+  );
 }
 
 export function AuditPage() {
@@ -66,7 +71,11 @@ export function AuditPage() {
                 {rows.map((r, i) => (
                   <tr key={`${r.at}-${r.action}-${i}`}>
                     <td className="meta">{fmtDate(r.at)}</td>
-                    <td>{r.actor}</td>
+                    <td>
+                      <Chip severity={r.actor.startsWith("webhook:") ? "medium" : "info"}>
+                        {formatActor(r.actor)}
+                      </Chip>
+                    </td>
                     <td>
                       <code>{r.action}</code>
                     </td>

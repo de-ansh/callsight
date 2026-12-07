@@ -18,9 +18,11 @@ def _csv(value: str | None) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Settings:
-    llm_provider: str = "none"  # "none" = rule-based only; "ollama" = local LLM
+    llm_provider: str = "none"  # "none" = rule-based only; "ollama" = local LLM; "gemini" = Gemini API
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3-flash-preview"
     competitors: tuple[str, ...] = ()
     rep_names: tuple[str, ...] = ()
     database_url: str = ""
@@ -58,6 +60,8 @@ class Settings:
             llm_provider=env.get("CALLSIGHT_LLM_PROVIDER", "none").strip().lower() or "none",
             ollama_url=env.get("CALLSIGHT_OLLAMA_URL", cls.ollama_url),
             ollama_model=env.get("CALLSIGHT_OLLAMA_MODEL", cls.ollama_model),
+            gemini_api_key=(env.get("CALLSIGHT_GEMINI_API_KEY") or env.get("GEMINI_API_KEY") or "").strip(),
+            gemini_model=env.get("CALLSIGHT_GEMINI_MODEL", cls.gemini_model).strip() or cls.gemini_model,
             competitors=_csv(env.get("CALLSIGHT_COMPETITORS")),
             rep_names=_csv(env.get("CALLSIGHT_REP_NAMES")),
             database_url=env.get("CALLSIGHT_DATABASE_URL", ""),

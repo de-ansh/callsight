@@ -4,6 +4,7 @@ import { api } from "../api/endpoints";
 import { AccessCard } from "../components/settings/AccessCard";
 import { CompetitorsCard } from "../components/settings/CompetitorsCard";
 import { ConnectorsCard } from "../components/settings/ConnectorsCard";
+import { GeminiCard } from "../components/settings/GeminiCard";
 import { ReanalyzeAllCard } from "../components/settings/ReanalyzeAllCard";
 import { TrackersCard } from "../components/settings/TrackersCard";
 import { useAuth } from "../context/AuthContext";
@@ -54,11 +55,14 @@ export function SettingsPage() {
       <div className="page-head">
         <h1>Settings</h1>
       </div>
-      <CompetitorsCard initialCompetitors={settings.competitors} />
-      <TrackersCard initialTrackers={settings.trackers} />
-      <ConnectorsCard meetResult={meetResult} />
-      <ReanalyzeAllCard />
-      <AccessCard />
+      <div className="settings-grid">
+        <CompetitorsCard initialCompetitors={settings.competitors} />
+        <TrackersCard initialTrackers={settings.trackers} />
+        <GeminiCard />
+        <ReanalyzeAllCard />
+        <ConnectorsCard meetResult={meetResult} />
+        <AccessCard />
+      </div>
     </>
   );
 }

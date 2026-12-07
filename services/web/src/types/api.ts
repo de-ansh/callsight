@@ -211,6 +211,13 @@ export interface OrgSettings {
   trackers: TrackerConfig[];
 }
 
+export interface GeminiSettings {
+  configured: boolean;
+  env_configured: boolean;
+  model: string;
+  default_model: string;
+}
+
 export interface GoogleConnection {
   id: string;
   actor: string;
@@ -255,4 +262,56 @@ export interface AccessOverview {
     last_sign_in: string;
     sign_ins: number;
   }>;
+}
+
+export type ReviewView = "open" | "mine" | "reviewed";
+
+export interface CallReview {
+  id: string;
+  external_id: string | null;
+  created_at: string;
+  assignee: string | null;
+  due_on: string | null;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  high_count: number;
+  medium_count: number;
+}
+
+export interface ReviewInbox {
+  calls: CallReview[];
+  assignees: string[];
+  has_more: boolean;
+}
+
+export interface ReviewUpdate {
+  assignee?: string | null;
+  due_on?: string | null;
+  reviewed?: boolean;
+}
+
+export interface ImportEvent {
+  status: CallStatus;
+  failure_code: string | null;
+  occurred_at: string;
+}
+
+export interface CallImport {
+  id: string;
+  external_id: string | null;
+  source: string;
+  status: CallStatus;
+  created_at: string;
+  failure_code: string | null;
+  can_retry: boolean;
+}
+
+export interface ImportPage {
+  imports: CallImport[];
+  has_more: boolean;
+}
+
+export interface ImportHistory {
+  events: ImportEvent[];
+  has_older: boolean;
 }

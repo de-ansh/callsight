@@ -81,7 +81,7 @@ export function AccessCard() {
   };
 
   return (
-    <section className="panel narrow" style={{ marginTop: 16 }} aria-label="Access">
+    <section className="panel settings-span-2" aria-label="Access">
       <h2>Access</h2>
       <p className="help">
         {isAdmin

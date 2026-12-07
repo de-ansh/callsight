@@ -12,8 +12,14 @@ import type {
   DealDetail,
   DealSummary,
   FollowUpDraft,
+  GeminiSettings,
+  ImportHistory,
+  ImportPage,
   HealthResponse,
   OrgSettings,
+  ReviewInbox,
+  ReviewUpdate,
+  ReviewView,
   SearchResponse,
   TrackerConfig,
   TrendsResponse,
@@ -40,6 +46,28 @@ export const api = {
     if (params.status) search.set("status", params.status);
     return apiFetch<CallSummary[]>(`/v1/calls?${search.toString()}`);
   },
+
+  imports: (status: CallStatus | "", limit: number, offset: number) => {
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (status) params.set("status", status);
+    return apiFetch<ImportPage>(`/v1/imports?${params}`);
+  },
+
+  importHistory: (id: string) =>
+    apiFetch<ImportHistory>(`/v1/imports/${encodeURIComponent(id)}/history`),
+
+  retryImport: (id: string) =>
+    apiFetch<{ id: string; status: "queued" }>(`/v1/imports/${encodeURIComponent(id)}/retry`, { method: "POST" }),
+
+  reviews: (view: ReviewView, limit: number, offset: number) =>
+    apiFetch<ReviewInbox>(`/v1/reviews?view=${view}&limit=${limit}&offset=${offset}`),
+
+  updateReview: (id: string, payload: ReviewUpdate) =>
+    apiFetch<unknown>(`/v1/calls/${encodeURIComponent(id)}/review`, {
+      method: "PATCH",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
 
   getCall: (id: string) => apiFetch<CallDetail>(`/v1/calls/${encodeURIComponent(id)}`),
 
@@ -113,6 +141,15 @@ export const api = {
 
   updateSettings: (payload: { competitors?: string[]; trackers?: TrackerConfig[] }) =>
     apiFetch<OrgSettings>("/v1/settings", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  getGeminiSettings: () => apiFetch<GeminiSettings>("/v1/settings/gemini"),
+
+  updateGeminiSettings: (payload: { api_key?: string; model?: string }) =>
+    apiFetch<GeminiSettings>("/v1/settings/gemini", {
       method: "PUT",
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),

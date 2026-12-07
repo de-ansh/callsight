@@ -33,6 +33,7 @@ async def connector_webhook(org_id: UUID, name: str, request: Request) -> dict:
     with store.connect(db_url) as conn:
         secret = store.connector_secret(conn, org_id, name)
         competitors = store.org_competitors(conn, org_id)
+        settings = auth.settings_for_org(conn, org_id, settings)
     if secret is None:
         raise HTTPException(status_code=404, detail=f"Unknown organization, or the {name} connector is not set up")
     body = await request.body()

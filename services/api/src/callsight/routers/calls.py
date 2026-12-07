@@ -58,6 +58,7 @@ def analyze_call(request: AnalyzeRequest, http: Request) -> dict:
     if principal is not None:
         with store.connect(settings.database_url) as conn:
             competitors += store.org_competitors(conn, principal.org_id)
+            settings = auth.settings_for_org(conn, principal.org_id, settings)
     try:
         transcript, report = analyze_text_with_transcript(
             request.transcript, call_id=request.call_id, settings=settings, extra_competitors=competitors
@@ -244,6 +245,8 @@ def follow_up(call_id: UUID, principal: Principal = Depends(require_key)) -> dic
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:
         call = store.get_call(conn, principal.org_id, call_id)
+        if call is not None:
+            settings = auth.settings_for_org(conn, principal.org_id, settings)
     if call is None:
         raise HTTPException(status_code=404, detail="Call not found")
     return followup.draft(call, settings)
@@ -284,6 +287,7 @@ def _reanalyze(call_id: UUID, principal: Principal, update: SpeakerUpdate | None
     with store.connect(db_url) as conn:
         loaded = store.load_transcript(conn, principal.org_id, call_id)
         competitors = store.org_competitors(conn, principal.org_id)
+        settings = auth.settings_for_org(conn, principal.org_id, settings)
     if loaded is None:
         raise HTTPException(status_code=404, detail="Call not found")
     transcript, row = loaded
@@ -320,6 +324,7 @@ def _drain_reanalysis(org_id: UUID) -> None:
         with store.connect(settings.database_url) as conn:
             call_id = store.claim_reanalysis(conn, org_id)
             competitors = store.org_competitors(conn, org_id)
+            org_settings = auth.settings_for_org(conn, org_id, settings)
         if call_id is None:
             return
         try:
@@ -329,7 +334,7 @@ def _drain_reanalysis(org_id: UUID) -> None:
                 continue  # deleted or no longer finished since it was marked
             transcript, row = loaded
             report = analyze_transcript(
-                transcript, settings=settings, extra_competitors=competitors, rep_speaker=row["rep_speaker"]
+                transcript, settings=org_settings, extra_competitors=competitors, rep_speaker=row["rep_speaker"]
             )
             with store.connect(settings.database_url) as conn:
                 store.replace_analysis(conn, call_id, transcript, report, row["rep_speaker"])

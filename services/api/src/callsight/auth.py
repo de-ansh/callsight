@@ -227,3 +227,39 @@ def cipher(settings: Settings) -> Fernet:
 
     key = hashlib.sha256(b"callsight-stored-tokens\n" + settings.secret_key.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
+
+
+def decrypt_org_gemini_key(conn: psycopg.Connection, settings: Settings, org_id: UUID) -> str | None:
+    """Decrypt the org's stored Gemini API key, returning None if unset or un-decryptable."""
+    if conn is None:
+        return None
+    from cryptography.fernet import InvalidToken
+
+    from . import store
+
+    cfg = store.org_gemini_config(conn, org_id)
+    enc = cfg.get("api_key_enc")
+    if not enc:
+        return None
+    try:
+        return cipher(settings).decrypt(enc.encode()).decode()
+    except InvalidToken:
+        return None
+
+
+def settings_for_org(conn: psycopg.Connection, org_id: UUID, settings: Settings) -> Settings:
+    """Apply org-level Gemini key/model overrides on top of server settings."""
+    if conn is None:
+        return settings
+    from dataclasses import replace
+
+    from . import store
+
+    cfg = store.org_gemini_config(conn, org_id)
+    key = decrypt_org_gemini_key(conn, settings, org_id)
+    model = cfg.get("model") or settings.gemini_model
+    if key:
+        return replace(settings, llm_provider="gemini", gemini_api_key=key, gemini_model=model)
+    if settings.llm_provider == "gemini" and cfg.get("model"):
+        return replace(settings, gemini_model=model)
+    return settings

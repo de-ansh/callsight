@@ -10,7 +10,8 @@ from .. import auth, store
 from ..auth import Principal
 from ..config import Settings
 from ..deps import database_url, require_admin, require_key
-from ..schemas import AdminGrant, KeyCreate, OrgSettings
+from ..providers import gemini_llm
+from ..schemas import AdminGrant, GeminiSettingsIn, GeminiSettingsOut, KeyCreate, OrgSettings
 
 router = APIRouter(prefix="/v1", tags=["settings"])
 
@@ -104,3 +105,54 @@ def revoke_admin(email: str, principal: Principal = Depends(require_admin)) -> N
     with store.connect(database_url(Settings.from_env())) as conn:
         if not auth.set_email_admin(conn, principal.org_id, email, False, principal.actor):
             raise HTTPException(status_code=404, detail="No such admin")
+
+
+def _gemini_status(conn, org_id, settings: Settings) -> GeminiSettingsOut:
+    cfg = store.org_gemini_config(conn, org_id)
+    has_org_key = auth.decrypt_org_gemini_key(conn, settings, org_id) is not None
+    env_configured = settings.llm_provider == "gemini" and bool(settings.gemini_api_key)
+    return GeminiSettingsOut(
+        configured=has_org_key,
+        env_configured=env_configured,
+        model=cfg.get("model") or settings.gemini_model,
+        default_model=settings.gemini_model,
+    )
+
+
+@router.get("/settings/gemini")
+def get_gemini_settings(principal: Principal = Depends(require_key)) -> GeminiSettingsOut:
+    """Return non-secret Gemini LLM configuration status for this organization."""
+    settings = Settings.from_env()
+    with store.connect(database_url(settings)) as conn:
+        return _gemini_status(conn, principal.org_id, settings)
+
+
+@router.put("/settings/gemini")
+def put_gemini_settings(body: GeminiSettingsIn, principal: Principal = Depends(require_admin)) -> GeminiSettingsOut:
+    """Admins: set, update, or remove this organization's encrypted Gemini API key and model."""
+    settings = Settings.from_env()
+    db_url = database_url(settings)
+    with store.connect(db_url) as conn:
+        existing = store.org_gemini_config(conn, principal.org_id)
+
+    next_model = existing["model"] if body.model is None else (body.model.strip() or None)
+    next_enc = existing["api_key_enc"]
+    if body.api_key is not None:
+        raw_key = body.api_key.strip()
+        if not raw_key:
+            next_enc = None
+        else:
+            if not settings.secret_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Set CALLSIGHT_SECRET_KEY on the server first; it encrypts the key",
+                )
+            try:
+                gemini_llm.check_key(raw_key, next_model or settings.gemini_model)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            next_enc = auth.cipher(settings).encrypt(raw_key.encode()).decode()
+
+    with store.connect(db_url) as conn:
+        store.set_org_gemini_config(conn, principal.org_id, next_enc, next_model, principal.actor)
+        return _gemini_status(conn, principal.org_id, settings)

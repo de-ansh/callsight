@@ -2,63 +2,81 @@ import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { formatActor } from "../utils/format";
+import { WaveformIcon } from "./Icons";
 
 const NAV_ITEMS = [
-  { key: "calls", to: "/", label: "Calls" },
-  { key: "deals", to: "/deals", label: "Deals" },
-  { key: "trends", to: "/trends", label: "Trends" },
-  { key: "audit", to: "/audit", label: "Audit log" },
-  { key: "settings", to: "/settings", label: "Settings" },
+  { key: "overview", to: "/overview", label: "Overview", icon: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" },
+  { key: "calls", to: "/", label: "Calls", icon: "M3 12h2m3-4v8m4-12v16m4-12v8m3-4h2" },
+  { key: "reviews", to: "/reviews", label: "Review inbox", icon: "M4 4h16v16H4zM4 13h5l1 3h4l1-3h5" },
+  { key: "deals", to: "/deals", label: "Deals", icon: "M3 7h18v13H3zM8 7V4h8v3M3 12h18m-10 0v2h2v-2" },
+  { key: "trends", to: "/trends", label: "Trends", icon: "M3 3v18h18M7 14l4-4 4 2 6-6" },
+  { key: "imports", to: "/imports", label: "Imports", icon: "M4 15v5h16v-5M12 4v11m-4-4 4 4 4-4" },
+  { key: "audit", to: "/audit", label: "Audit log", icon: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4" },
+  { key: "settings", to: "/settings", label: "Settings", icon: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4" },
 ] as const;
-
-function activeNavKey(pathname: string): string {
-  if (pathname === "/deals" || pathname.startsWith("/deals/")) return "deals";
-  if (pathname === "/trends") return "trends";
-  if (pathname === "/audit") return "audit";
-  if (pathname === "/settings") return "settings";
-  if (pathname === "/signin") return "";
-  return "calls";
-}
 
 export function Layout({ children }: { children: ReactNode }) {
   const { me, version, signOut } = useAuth();
-  const location = useLocation();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
-  const current = me ? activeNavKey(location.pathname) : "";
+  const current = NAV_ITEMS.find(({ to }) => to !== "/" && (pathname === to || pathname.startsWith(to + "/")))
+    ?? NAV_ITEMS[1];
+  const actor = me ? formatActor(me.actor) : "";
 
   const handleSignOut = async () => {
     await signOut();
     navigate("/signin");
   };
 
+  const brand = (
+    <Link className="brand" to={me ? "/overview" : "/"}>
+      <span className="brand-mark"><WaveformIcon size={19} /></span>
+      CallSight
+    </Link>
+  );
+
+  if (!me) {
+    return (
+      <>
+        <header className="site-header">
+          {brand}
+          <span className="spacer" />
+          {version && <span className="meta">{version}</span>}
+        </header>
+        <main>{children}</main>
+      </>
+    );
+  }
+
   return (
-    <>
-      <header className="site-header">
-        <Link className="brand" to="/">
-          <span className="dot" aria-hidden="true" />
-          Callsight
-        </Link>
-        <nav aria-label="Main">
-          {NAV_ITEMS.map((item) => (
-            <Link
-              key={item.key}
-              to={item.to}
-              aria-current={current === item.key ? "page" : undefined}
-            >
-              {item.label}
+    <div className="app-shell">
+      <aside className="workspace-sidebar">
+        {brand}
+        <nav className="workspace-nav" aria-label="Main">
+          {NAV_ITEMS.map(({ key, to, label, icon }) => (
+            <Link key={key} to={to} aria-current={current.key === key ? "page" : undefined}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={icon} />
+              </svg>
+              {label}
             </Link>
           ))}
         </nav>
-        <span className="spacer" />
-        {version && <span className="version">{version}</span>}
-        {me && <span className="version">{formatActor(me.actor)}</span>}
-        {me && (
-          <button type="button" className="linklike" onClick={handleSignOut}>
-            Sign out
-          </button>
-        )}
-      </header>
-      <main aria-live="polite">{children}</main>
-    </>
+        <div className="workspace-account">
+          <span className="workspace-avatar" aria-hidden="true">{actor.slice(0, 1).toUpperCase()}</span>
+          <div>
+            <strong title={actor}>{actor}</strong>
+            {version && <small>{version}</small>}
+          </div>
+        </div>
+      </aside>
+      <div className="workspace-content">
+        <header className="workspace-topbar">
+          <span className="workspace-location">Workspace <span aria-hidden="true">/</span> <strong>{current.label}</strong></span>
+          <button type="button" className="btn" onClick={handleSignOut}>Sign out</button>
+        </header>
+        <main>{children}</main>
+      </div>
+    </div>
   );
 }

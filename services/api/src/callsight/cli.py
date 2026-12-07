@@ -50,13 +50,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--call-id", default="adhoc")
     p.add_argument("--competitor", action="append", default=[], help="competitor name to watch for (repeatable)")
     p.add_argument("--rep", action="append", default=[], help="speaker name of the sales rep (repeatable)")
-    p.add_argument("--llm", choices=["none", "ollama"], help="override CALLSIGHT_LLM_PROVIDER")
+    p.add_argument("--llm", choices=["none", "ollama", "gemini"], help="override CALLSIGHT_LLM_PROVIDER")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
 
     e = sub.add_parser("eval", help="score analyzers against labelled transcripts (see evals/calls)")
     e.add_argument("directory")
     e.add_argument("--analyzers", help="comma-separated analyzer names (default: CALLSIGHT_ANALYZERS or built-ins)")
-    e.add_argument("--llm", choices=["none", "ollama"], help="override CALLSIGHT_LLM_PROVIDER")
+    e.add_argument("--llm", choices=["none", "ollama", "gemini"], help="override CALLSIGHT_LLM_PROVIDER")
     e.add_argument("-v", "--verbose", action="store_true", help="list every false positive / negative")
     args = parser.parse_args(argv)
 

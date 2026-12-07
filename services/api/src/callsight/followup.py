@@ -13,7 +13,8 @@ from typing import Any
 
 from .config import Settings
 from .models import format_timestamp
-from .registry import create, load_builtins
+from .registry import create
+from .service import build_llm
 
 log = logging.getLogger(__name__)
 MAX_PROMPT_CHARS = 12_000
@@ -66,11 +67,11 @@ def draft(call: dict[str, Any], settings: Settings) -> dict[str, str]:
         rep, customer = _rep_and_customer(call)
         transcript = "\n".join(f"[{format_timestamp(s['start_s'])}] {s['speaker']}: {s['text']}" for s in call["segments"])
         try:
-            load_builtins()
-            llm = create("llm", settings.llm_provider, base_url=settings.ollama_url, model=settings.ollama_model)
-            email = llm.complete(PROMPT.format(rep=rep, customer=customer, transcript=transcript[:MAX_PROMPT_CHARS])).strip()
-            if email:
-                return {"email": email, "source": "llm"}
+            llm = build_llm(settings, create_fn=create)
+            if llm is not None:
+                email = llm.complete(PROMPT.format(rep=rep, customer=customer, transcript=transcript[:MAX_PROMPT_CHARS])).strip()
+                if email:
+                    return {"email": email, "source": "llm"}
         except Exception:  # a failing model still leaves the rep a draft
             log.exception("LLM follow-up failed; using the template")
     return {"email": template(call), "source": "template"}

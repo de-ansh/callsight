@@ -11,11 +11,13 @@ export function HorizontalBars<T>({
   getLabel,
   getValue,
   total,
+  barColor,
 }: {
   rows: T[];
   getLabel: (row: T) => string;
   getValue: (row: T) => number;
   total: number;
+  barColor?: string;
 }) {
   const [tip, setTip] = useState<TooltipState | null>(null);
   const max = Math.max(1, ...rows.map(getValue));
@@ -54,7 +56,13 @@ export function HorizontalBars<T>({
                 onMouseLeave={() => setTip(null)}
                 onBlur={() => setTip(null)}
               >
-                <div className="fill" style={{ width: `${((100 * v) / max).toFixed(1)}%` }} />
+                <div
+                  className="fill"
+                  style={{
+                    width: `${((100 * v) / max).toFixed(1)}%`,
+                    ...(barColor ? { background: barColor } : {}),
+                  }}
+                />
                 <span className="val">{`${v}${pct}`}</span>
               </div>
             </Fragment>

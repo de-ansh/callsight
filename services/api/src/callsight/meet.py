@@ -173,7 +173,8 @@ def _sync_connection(settings: Settings, conn_row: dict[str, Any], now: datetime
         name = f"Google Meet {_time(record['startTime']):%Y-%m-%d %H:%M} UTC"
         with store.connect(settings.database_url) as conn:
             competitors = store.org_competitors(conn, org_id)
-        transcript, report = analyze_text_with_transcript(text, call_id=name, settings=settings,
+            call_settings = auth.settings_for_org(conn, org_id, settings)
+        transcript, report = analyze_text_with_transcript(text, call_id=name, settings=call_settings,
                                                           extra_competitors=competitors)
         with store.connect(settings.database_url) as conn:
             if store.has_source_ref(conn, org_id, SOURCE, ref):  # another worker or person got there first

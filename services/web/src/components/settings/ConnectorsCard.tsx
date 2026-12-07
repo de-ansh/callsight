@@ -108,12 +108,12 @@ export function ConnectorsCard({ meetResult }: { meetResult: string | null }) {
   const g = status?.google_meet;
 
   return (
-    <section className="panel narrow" style={{ marginTop: 16 }} aria-label="Connectors">
+    <section className="panel settings-span-2" aria-label="Connectors">
       {!status ? (
         <p className="meta">Loading…</p>
       ) : (
-        <div>
-          <div>
+        <div className="connectors-grid">
+          <div className="subcard">
             <h2>
               Zoom {status.zoom.configured ? <Chip severity="info">on</Chip> : null}
             </h2>
@@ -173,7 +173,7 @@ export function ConnectorsCard({ meetResult }: { meetResult: string | null }) {
             )}
           </div>
 
-          <div style={{ marginTop: 16 }}>
+          <div className="subcard">
             <h2>Google Meet</h2>
             {g && g.configured ? (
               <div>
@@ -245,7 +245,7 @@ export function ConnectorsCard({ meetResult }: { meetResult: string | null }) {
             )}
           </div>
 
-          <div style={{ marginTop: 16 }}>
+          <div className="subcard">
             <h2>
               HubSpot {status.hubspot.configured ? <Chip severity="info">on</Chip> : null}
             </h2>

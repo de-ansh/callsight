@@ -52,7 +52,7 @@ export function ReanalyzeAllCard() {
   };
 
   return (
-    <section className="panel narrow" style={{ marginTop: 16 }}>
+    <section className="panel">
       <h2>Re-analyze all calls</h2>
       <p className="help">
         Apply the current competitor list, rules and model to every finished call, for example after changing

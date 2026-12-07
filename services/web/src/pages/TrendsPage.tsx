@@ -110,7 +110,13 @@ export function TrendsPage() {
             { header: "Calls", render: (r) => r.calls },
           ]}
         >
-          <HorizontalBars rows={data.competitors} getLabel={(r) => r.name} getValue={(r) => r.calls} total={n} />
+          <HorizontalBars
+            rows={data.competitors}
+            getLabel={(r) => r.name}
+            getValue={(r) => r.calls}
+            total={n}
+            barColor="var(--bar-rose)"
+          />
         </ChartCard>
 
         {data.trackers.length > 0 && (
@@ -124,7 +130,13 @@ export function TrendsPage() {
               { header: "Mentions", render: (r) => r.mentions },
             ]}
           >
-            <HorizontalBars rows={data.trackers} getLabel={(r) => r.name} getValue={(r) => r.calls} total={n} />
+            <HorizontalBars
+              rows={data.trackers}
+              getLabel={(r) => r.name}
+              getValue={(r) => r.calls}
+              total={n}
+              barColor="var(--bar-amber)"
+            />
           </ChartCard>
         )}
 
