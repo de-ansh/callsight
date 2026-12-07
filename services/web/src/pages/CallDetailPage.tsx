@@ -18,6 +18,7 @@ import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
 import type { CallDetail, DealSummary, InsightItem, Severity } from "../types/api";
 import { formatActor, fmtDate, fmtTime, money, shortId } from "../utils/format";
+import "../styles/call-detail.css";
 
 const GROUPS: Array<[string, Severity[]]> = [
   ["Needs attention", ["high"]],
@@ -66,6 +67,7 @@ export function CallDetailPage() {
   // Selection & comments
   const [sel, setSel] = useState<{ from: number; to: number } | null>(null);
   const [hitSegId, setHitSegId] = useState<number | null>(null);
+  const [pendingEvidenceJump, setPendingEvidenceJump] = useState<number | null>(null);
   const [noteBody, setNoteBody] = useState("");
   const [railNoteBody, setRailNoteBody] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
@@ -130,6 +132,7 @@ export function CallDetailPage() {
     deepLinkedRef.current = null;
     setSel(null);
     setHitSegId(null);
+    setPendingEvidenceJump(null);
     setFuDraft(null);
     setFuMsg({ text: "", isError: false });
     setDealMsg({ text: "", isError: false });
@@ -156,12 +159,12 @@ export function CallDetailPage() {
       });
   }, [handleAuthError]);
 
-  const jump = useCallback((segId: number, startSeconds: number, play = true) => {
+  const jump = useCallback((segId: number, startSeconds: number, play = true, scroll = true) => {
     setHitSegId(segId);
     setStageTab("transcript");
     setCurrentTime(startSeconds);
     const node = segRefs.current.get(segId);
-    if (node && typeof node.scrollIntoView === "function") {
+    if (scroll && node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "center", behavior: "smooth" });
     }
     const audio = audioRef.current;
@@ -273,6 +276,19 @@ export function CallDetailPage() {
       (s) => s.text.toLowerCase().includes(q) || s.speaker.toLowerCase().includes(q),
     );
   }, [call, transcriptQuery]);
+
+  useEffect(() => {
+    if (pendingEvidenceJump === null || stageTab !== "transcript") return;
+    const node = segRefs.current.get(pendingEvidenceJump);
+    if (node) {
+      node.focus({ preventScroll: true });
+      if (typeof node.scrollIntoView === "function") {
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        node.scrollIntoView({ block: "center", behavior: reduceMotion ? "instant" : "smooth" });
+      }
+    }
+    setPendingEvidenceJump(null);
+  }, [pendingEvidenceJump, filteredSegments, stageTab]);
 
   if (error) {
     return (
@@ -520,7 +536,7 @@ export function CallDetailPage() {
     if (audioRef.current) audioRef.current.currentTime = target;
   };
 
-  const renderInsightCard = (item: Pick<InsightItem, "title" | "detail" | "severity" | "evidence">, idx: number) => (
+  const renderInsightCard = (item: Pick<InsightItem, "title" | "detail" | "severity" | "evidence">, idx: number, group = "insights") => (
     <div key={`${item.title}-${idx}`} className={`insight s-${item.severity}`}>
       <div className="title">{item.title}</div>
       {item.detail && <div className="why">{item.detail}</div>}
@@ -528,13 +544,23 @@ export function CallDetailPage() {
         <button
           key={`${ev.segment_id}-${evIdx}`}
           type="button"
-          className="ev"
+          className="ev call-evidence"
           aria-label={`Jump to ${fmtTime(ev.start_s)}, ${ev.speaker}`}
-          onClick={() => jump(ev.segment_id, ev.start_s)}
+          aria-describedby={`ev-quote-${group}-${item.severity}-${idx}-${evIdx}`}
+          onClick={() => {
+            if (!filteredSegments.some((segment) => segment.id === ev.segment_id)) {
+              setTranscriptQuery("");
+            }
+            jump(ev.segment_id, ev.start_s, true, false);
+            setPendingEvidenceJump(ev.segment_id);
+          }}
         >
-          <span className="ts">{fmtTime(ev.start_s)}</span>{" "}
-          <span className={`speaker spk-${spkIndex(ev.speaker)}`}>{`${ev.speaker}:`}</span>
-          {`“${ev.quote}”`}
+          <span className="call-evidence-meta">
+            <span className="ts">{fmtTime(ev.start_s)}</span>
+            <span className="speaker">{ev.speaker}</span>
+          </span>
+          <span className="call-evidence-quote" id={`ev-quote-${group}-${item.severity}-${idx}-${evIdx}`}>{`“${ev.quote}”`}</span>
+          <span className="call-evidence-action" aria-hidden="true">Jump to transcript</span>
         </button>
       ))}
     </div>
@@ -546,11 +572,14 @@ export function CallDetailPage() {
 
   return (
     <>
-      <div className="call-topbar">
+      <div className="call-topbar call-review-header">
         <Link to="/" className="btn ghost no-print">
           <BackIcon /> All calls
         </Link>
-        <h1>{call.call_id || shortId(call.id)}</h1>
+        <div className="call-review-heading">
+          <span>CALL REVIEW</span>
+          <h1>{call.call_id || shortId(call.id)}</h1>
+        </div>
         <Chip severity="info">{call.source}</Chip>
         <StatusTag status={call.status} />
         <span className="meta">
@@ -595,259 +624,146 @@ export function CallDetailPage() {
           )}
         </div>
       ) : (
-        <div className={`call-workspace${expanded ? " expanded" : ""}`}>
-          {/* Left rail: Participants, CRM Info, Call Details, Follow-up, Speakers */}
-          <aside className="rail-panel" aria-label="Call details and CRM">
-            <div className="rail-section">
-              <div className="rail-title">
-                <span>Participants</span>
-                <span className="mono">{speakers.length} total</span>
-              </div>
-              <div className="avatars" aria-label="Speakers on call">
-                {speakers.slice(0, 4).map((spk) => (
-                  <span
-                    key={spk}
-                    className={`avatar-circle av-${spkIndex(spk)}`}
-                    title={spk}
-                  >
-                    {initials(spk)}
-                  </span>
-                ))}
-                {speakers.length > 4 && (
-                  <span className="avatar-circle">+{speakers.length - 4}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="rail-section">
-              <label htmlFor="call-deal" className="rail-title" style={{ marginTop: 0 }}>
-                CRM Info
-              </label>
-              <select
-                id="call-deal"
-                aria-label="Deal"
-                value={selectedDealId}
-                onChange={(e) => void handleDealChange(e.target.value)}
-              >
-                <option value="">No deal</option>
-                {deals.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.source === "manual" ? d.name : `${d.name} (${d.source})`}
-                  </option>
-                ))}
-              </select>
-              {dealMsg.text && (
-                <div className={dealMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
-                  {dealMsg.text}
-                </div>
-              )}
-              {call.deal && (
-                <div style={{ marginTop: 8 }}>
-                  <div className="crm-row">
-                    <span className="crm-k">Deal</span>
-                    <span className="crm-v">
-                      <Link to={`/deals/${encodeURIComponent(call.deal.id)}`}>{call.deal.name}</Link>
-                    </span>
-                  </div>
-                  {linkedDeal?.stage && (
-                    <div className="crm-row">
-                      <span className="crm-k">Stage</span>
-                      <span className="crm-v">{linkedDeal.stage}</span>
-                    </div>
-                  )}
-                  {linkedDeal && linkedDeal.amount != null && (
-                    <div className="crm-row">
-                      <span className="crm-k">Amount</span>
-                      <span className="crm-v mono">{money(linkedDeal.amount)}</span>
-                    </div>
-                  )}
-                  {linkedDeal && (
-                    <div className="crm-row">
-                      <span className="crm-k">Deal Alerts</span>
-                      <span className="crm-v">{linkedDeal.risks.length} Warnings</span>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="rail-section">
-              <div className="rail-title">
-                <span>Call details</span>
-              </div>
-              <div className="rep-pill">
-                <span className="dot" />
-                <span>{repName}</span>
-                <span className="meta" style={{ marginLeft: "auto" }}>Primary rep</span>
+        <div className={`call-workspace call-review${expanded ? " expanded" : ""}`}>
+          {/* Evidence first in both visual and keyboard order */}
+          {!expanded && (
+            <aside className="rail-panel call-evidence-rail" aria-label="Insights and comments">
+              <h2 className="call-rail-heading">Call evidence</h2>
+              <div className="seg-ctl no-print" role="group" aria-label="Inspector tab">
+                <button
+                  type="button"
+                  aria-pressed={rightTab === "highlights"}
+                  onClick={() => setRightTab("highlights")}
+                >
+                  Highlights
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={rightTab === "comments"}
+                  onClick={() => setRightTab("comments")}
+                >
+                  Comments
+                  {call.comments.length > 0 && <span className="notif-dot" />}
+                </button>
               </div>
 
-              {shareEntries.length > 0 && (
-                <div style={{ marginBottom: 10 }}>
-                  <div
-                    className="talk"
-                    role="img"
-                    aria-label={shareEntries.map(([w, v]) => `${w} ${Math.round(v * 100)}%`).join(", ")}
-                  >
-                    {shareEntries.map(([who, v]) => (
-                      <span
-                        key={who}
-                        style={{ width: `${(v * 100).toFixed(1)}%`, background: spkVar(who) }}
-                      />
-                    ))}
-                  </div>
-                  <div className="legend">
-                    {shareEntries.map(([who, v]) => (
-                      <span key={who}>
-                        <i style={{ background: spkVar(who) }} />
-                        {`${who} ${Math.round(v * 100)}%`}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
+              <div className="search-box no-print">
+                <SearchIcon />
+                <input
+                  type="search"
+                  aria-label="Search within transcript"
+                  placeholder="Search within transcript"
+                  value={transcriptQuery}
+                  onChange={(e) => setTranscriptQuery(e.target.value)}
+                />
+              </div>
 
-              {st && (
+              {rightTab === "highlights" ? (
                 <>
-                  <h2 style={{ fontSize: 14, margin: "8px 0 6px" }}>{`Call score ${st.score}/100`}</h2>
-                  {repSharePct !== null && (
-                    <div className="crm-row">
-                      <span className="crm-k">Talk / Listen ratio</span>
-                      <span className="crm-v mono">{repSharePct}%</span>
+                  {call.insights.length ? (
+                    <div>
+                      {GROUPS.map(([title, sevs]) => {
+                        const items = call.insights.filter((i) => sevs.includes(i.severity));
+                        if (!items.length) return null;
+                        return (
+                          <section key={title} className="group" aria-label={title}>
+                            <h2 className="group-title">
+                              {title}
+                              <Chip severity={sevs[0]}>{String(items.length)}</Chip>
+                            </h2>
+                            {items.map((item, index) => renderInsightCard(item, index))}
+                          </section>
+                        );
+                      })}
                     </div>
+                  ) : (
+                    <p className="empty">No insights for this call.</p>
                   )}
-                  <div className="crm-row">
-                    <span className="crm-k">Longest Monologue</span>
-                    <span className="crm-v mono">{fmtTime(st.longest_monologue_s)}</span>
-                  </div>
-                  <div className="crm-row">
-                    <span className="crm-k">Questions</span>
-                    <span className="crm-v mono">{st.questions}</span>
-                  </div>
-                  <div className="crm-row">
-                    <span className="crm-k">Switches / min</span>
-                    <span className="crm-v mono">{st.switches_per_min}</span>
-                  </div>
-                  {st.rubric && (
-                    <table className="rubric" style={{ marginTop: 8 }}>
-                      <tbody>
-                        {st.rubric.map((r) => (
-                          <tr key={r.label}>
-                            <td>
-                              {r.explanation && r.weight > 0 ? (
-                                <details>
-                                  <summary>{r.label}</summary>
-                                  <p className="help">{r.explanation}</p>
-                                </details>
-                              ) : r.label}
-                            </td>
-                            <td className="meta mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                              {r.weight ? `${r.points} / ${r.weight}` : "Disabled"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+
+                  {call.trackers.length > 0 && (
+                    <section className="group" aria-label="Trackers">
+                      <h2 className="group-title">
+                        Trackers
+                        <Chip severity="info">{String(call.trackers.length)}</Chip>
+                      </h2>
+                      {call.trackers.map((t, idx) =>
+                        renderInsightCard(
+                          {
+                            title: `${t.name}: ${t.count} mention${t.count === 1 ? "" : "s"}`,
+                            detail: null,
+                            severity: "info",
+                            evidence: t.hits,
+                          },
+                          idx,
+                          "trackers",
+                        ),
+                      )}
+                    </section>
                   )}
                 </>
-              )}
-            </div>
+              ) : (
+                <div>
+                  {call.comments.length === 0 ? (
+                    <p className="empty">No comments yet. Select a line or add one below.</p>
+                  ) : (
+                    call.comments.map((c) => {
+                      const seg = call.segments.find((s) => s.id === c.segment_id);
+                      const canDelete = Boolean(me && (me.admin || (me.subject ?? me.actor) === c.author_subject));
+                      return (
+                        <div key={c.id} className="comment" style={{ marginTop: 0, marginBottom: 8 }}>
+                          <div className="meta">
+                            {`${formatActor(c.author)} · ${fmtDate(c.created_at)} `}
+                            {seg && (
+                              <button
+                                type="button"
+                                className="link"
+                                style={{ marginRight: 6 }}
+                                onClick={() => jump(seg.id, seg.start_s, false)}
+                              >
+                                {fmtTime(seg.start_s)}
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="link"
+                                aria-label="Delete comment"
+                                onClick={() => handleDeleteComment(c.id)}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                          <div>{c.body}</div>
+                        </div>
+                      );
+                    })
+                  )}
 
-            {call.segments.length > 0 && (
-              <div className="rail-section no-print">
-                <div className="rail-title">
-                  <span>Follow-up</span>
-                </div>
-                <div className="row-actions" style={{ marginTop: 0 }}>
-                  <button className="btn" type="button" disabled={fuBusy} onClick={handleDraftFollowUp}>
-                    Draft follow-up email
-                  </button>
-                  {fuDraft !== null && (
-                    <button className="btn ghost" type="button" onClick={handleCopyFollowUp}>
-                      Copy
-                    </button>
+                  {call.segments.length > 0 && (
+                    <form onSubmit={handleRailCommentSubmit} style={{ marginTop: 12 }}>
+                      <label htmlFor="rail-comment-box" style={{ marginTop: 0 }}>
+                        Add coaching note
+                      </label>
+                      <textarea
+                        id="rail-comment-box"
+                        maxLength={2000}
+                        style={{ minHeight: 68, fontFamily: "inherit" }}
+                        placeholder="Add a comment on this call…"
+                        value={railNoteBody}
+                        onChange={(e) => setRailNoteBody(e.target.value)}
+                      />
+                      <div className="row-actions">
+                        <button className="btn primary" type="submit" disabled={commentBusy || !railNoteBody.trim()}>
+                          Post comment
+                        </button>
+                      </div>
+                    </form>
                   )}
                 </div>
-                {(showFollowUp || fuDraft !== null) && (
-                  <>
-                    {fuDraft !== null && (
-                      <textarea
-                        ref={fuBoxRef}
-                        aria-label="Follow-up email draft"
-                        style={{ minHeight: 160, fontFamily: "inherit", marginTop: 8 }}
-                        value={fuDraft}
-                        onChange={(e) => setFuDraft(e.target.value)}
-                      />
-                    )}
-                    {fuMsg.text && (
-                      <div className={fuMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
-                        {fuMsg.text}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
-            {speakers.length > 0 && (
-              <div className="rail-section no-print">
-                <div className="rail-title">
-                  <span>Speakers</span>
-                  <button
-                    type="button"
-                    className="linkish"
-                    aria-expanded={showManageSpeakers}
-                    onClick={() => setShowManageSpeakers((v) => !v)}
-                  >
-                    {showManageSpeakers ? "Hide" : "Edit"}
-                  </button>
-                </div>
-                {showManageSpeakers && (
-                  <form className="speakers" onSubmit={handleSaveSpeakers}>
-                    <p className="help" style={{ margin: "0 0 4px" }}>
-                      {call.rep_speaker
-                        ? "Rename speakers or change who the rep is."
-                        : "Who is the rep? (Guessed: whoever spoke first.)"}
-                    </p>
-                    {speakers.map((orig, i) => (
-                      <div key={orig} className="spk-row">
-                        <input
-                          type="text"
-                          id={`spk-name-${i}`}
-                          aria-label={`Name for ${orig}`}
-                          maxLength={40}
-                          value={speakerNames[orig] ?? orig}
-                          onChange={(e) =>
-                            setSpeakerNames((prev) => ({
-                              ...prev,
-                              [orig]: e.target.value,
-                            }))
-                          }
-                        />
-                        <label>
-                          <input
-                            type="radio"
-                            name="rep"
-                            value={orig}
-                            checked={repSpeaker === orig}
-                            onChange={() => setRepSpeaker(orig)}
-                          />
-                          Rep
-                        </label>
-                      </div>
-                    ))}
-                    <div className="row-actions">
-                      <button className="btn" type="submit" disabled={spkBusy}>
-                        Save and re-analyze
-                      </button>
-                      <span className={spkMsg.isError ? "msg error" : "msg"} role="status">
-                        {spkMsg.text}
-                      </span>
-                    </div>
-                  </form>
-                )}
-              </div>
-            )}
-          </aside>
+              )}
+            </aside>
+          )}
 
           {/* Center stage: Transcript / Summary tabs, segment cards, interactive player + speaker tracks */}
           <section className="stage-panel" aria-label="Recording and transcript">
@@ -954,6 +870,7 @@ export function CallDetailPage() {
                       <div
                         key={s.id}
                         id={`seg-${s.id}`}
+                        tabIndex={-1}
                         ref={(node) => {
                           if (node) segRefs.current.set(s.id, node);
                           else segRefs.current.delete(s.id);
@@ -1162,152 +1079,252 @@ export function CallDetailPage() {
             )}
           </section>
 
-          {/* Right inspector: Highlights / Comments tabs, transcript search, AI Summary, insights/comments */}
-          {!expanded && (
-            <aside className="rail-panel" aria-label="Insights and comments">
-              <div className="seg-ctl no-print" role="group" aria-label="Inspector tab">
-                <button
-                  type="button"
-                  aria-pressed={rightTab === "highlights"}
-                  onClick={() => setRightTab("highlights")}
-                >
-                  Highlights
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={rightTab === "comments"}
-                  onClick={() => setRightTab("comments")}
-                >
-                  Comments
-                  {call.comments.length > 0 && <span className="notif-dot" />}
-                </button>
+          {/* Supporting rail: Participants, CRM Info, Call Details, Follow-up, Speakers */}
+          <aside className="rail-panel" aria-label="Call details and CRM">
+            <div className="rail-section">
+              <div className="rail-title">
+                <span>Participants</span>
+                <span className="mono">{speakers.length} total</span>
+              </div>
+              <div className="avatars" aria-label="Speakers on call">
+                {speakers.slice(0, 4).map((spk) => (
+                  <span
+                    key={spk}
+                    className={`avatar-circle av-${spkIndex(spk)}`}
+                    title={spk}
+                  >
+                    {initials(spk)}
+                  </span>
+                ))}
+                {speakers.length > 4 && (
+                  <span className="avatar-circle">+{speakers.length - 4}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="rail-section">
+              <label htmlFor="call-deal" className="rail-title" style={{ marginTop: 0 }}>
+                CRM Info
+              </label>
+              <select
+                id="call-deal"
+                aria-label="Deal"
+                value={selectedDealId}
+                onChange={(e) => void handleDealChange(e.target.value)}
+              >
+                <option value="">No deal</option>
+                {deals.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.source === "manual" ? d.name : `${d.name} (${d.source})`}
+                  </option>
+                ))}
+              </select>
+              {dealMsg.text && (
+                <div className={dealMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
+                  {dealMsg.text}
+                </div>
+              )}
+              {call.deal && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="crm-row">
+                    <span className="crm-k">Deal</span>
+                    <span className="crm-v">
+                      <Link to={`/deals/${encodeURIComponent(call.deal.id)}`}>{call.deal.name}</Link>
+                    </span>
+                  </div>
+                  {linkedDeal?.stage && (
+                    <div className="crm-row">
+                      <span className="crm-k">Stage</span>
+                      <span className="crm-v">{linkedDeal.stage}</span>
+                    </div>
+                  )}
+                  {linkedDeal && linkedDeal.amount != null && (
+                    <div className="crm-row">
+                      <span className="crm-k">Amount</span>
+                      <span className="crm-v mono">{money(linkedDeal.amount)}</span>
+                    </div>
+                  )}
+                  {linkedDeal && (
+                    <div className="crm-row">
+                      <span className="crm-k">Deal Alerts</span>
+                      <span className="crm-v">{linkedDeal.risks.length} Warnings</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="rail-section">
+              <div className="rail-title">
+                <span>Call details</span>
+              </div>
+              <div className="rep-pill">
+                <span className="dot" />
+                <span>{repName}</span>
+                <span className="meta" style={{ marginLeft: "auto" }}>Primary rep</span>
               </div>
 
-              <div className="search-box no-print">
-                <SearchIcon />
-                <input
-                  type="search"
-                  aria-label="Search within transcript"
-                  placeholder="Search within transcript"
-                  value={transcriptQuery}
-                  onChange={(e) => setTranscriptQuery(e.target.value)}
-                />
-              </div>
-
-              {call.summary && (
-                <div className="summary-preview">
-                  <h3>
-                    <SparklesIcon /> AI Call Summary
-                  </h3>
-                  <p>{call.summary}</p>
+              {shareEntries.length > 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  <div
+                    className="talk"
+                    role="img"
+                    aria-label={shareEntries.map(([w, v]) => `${w} ${Math.round(v * 100)}%`).join(", ")}
+                  >
+                    {shareEntries.map(([who, v]) => (
+                      <span
+                        key={who}
+                        style={{ width: `${(v * 100).toFixed(1)}%`, background: spkVar(who) }}
+                      />
+                    ))}
+                  </div>
+                  <div className="legend">
+                    {shareEntries.map(([who, v]) => (
+                      <span key={who}>
+                        <i style={{ background: spkVar(who) }} />
+                        {`${who} ${Math.round(v * 100)}%`}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              {rightTab === "highlights" ? (
+              {st && (
                 <>
-                  {call.insights.length ? (
-                    <div>
-                      {GROUPS.map(([title, sevs]) => {
-                        const items = call.insights.filter((i) => sevs.includes(i.severity));
-                        if (!items.length) return null;
-                        return (
-                          <section key={title} className="group" aria-label={title}>
-                            <h2 className="group-title">
-                              {title}
-                              <Chip severity={sevs[0]}>{String(items.length)}</Chip>
-                            </h2>
-                            {items.map(renderInsightCard)}
-                          </section>
-                        );
-                      })}
+                  <h2 style={{ fontSize: 14, margin: "8px 0 6px" }}>{`Call score ${st.score}/100`}</h2>
+                  {repSharePct !== null && (
+                    <div className="crm-row">
+                      <span className="crm-k">Talk / Listen ratio</span>
+                      <span className="crm-v mono">{repSharePct}%</span>
                     </div>
-                  ) : (
-                    <p className="empty">No insights for this call.</p>
                   )}
-
-                  {call.trackers.length > 0 && (
-                    <section className="group" aria-label="Trackers">
-                      <h2 className="group-title">
-                        Trackers
-                        <Chip severity="info">{String(call.trackers.length)}</Chip>
-                      </h2>
-                      {call.trackers.map((t, idx) =>
-                        renderInsightCard(
-                          {
-                            title: `${t.name}: ${t.count} mention${t.count === 1 ? "" : "s"}`,
-                            detail: null,
-                            severity: "info",
-                            evidence: t.hits,
-                          },
-                          idx,
-                        ),
-                      )}
-                    </section>
+                  <div className="crm-row">
+                    <span className="crm-k">Longest Monologue</span>
+                    <span className="crm-v mono">{fmtTime(st.longest_monologue_s)}</span>
+                  </div>
+                  <div className="crm-row">
+                    <span className="crm-k">Questions</span>
+                    <span className="crm-v mono">{st.questions}</span>
+                  </div>
+                  <div className="crm-row">
+                    <span className="crm-k">Switches / min</span>
+                    <span className="crm-v mono">{st.switches_per_min}</span>
+                  </div>
+                  {st.rubric && (
+                    <table className="rubric" style={{ marginTop: 8 }}>
+                      <tbody>
+                        {st.rubric.map((r) => (
+                          <tr key={r.label}>
+                            <td>{r.label}</td>
+                            <td className="meta mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                              {`${r.points} / ${r.weight}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   )}
                 </>
-              ) : (
-                <div>
-                  {call.comments.length === 0 ? (
-                    <p className="empty">No comments yet. Select a line or add one below.</p>
-                  ) : (
-                    call.comments.map((c) => {
-                      const seg = call.segments.find((s) => s.id === c.segment_id);
-                      const canDelete = Boolean(me && (me.admin || (me.subject ?? me.actor) === c.author_subject));
-                      return (
-                        <div key={c.id} className="comment" style={{ marginTop: 0, marginBottom: 8 }}>
-                          <div className="meta">
-                            {`${formatActor(c.author)} · ${fmtDate(c.created_at)} `}
-                            {seg && (
-                              <button
-                                type="button"
-                                className="link"
-                                style={{ marginRight: 6 }}
-                                onClick={() => jump(seg.id, seg.start_s, false)}
-                              >
-                                {fmtTime(seg.start_s)}
-                              </button>
-                            )}
-                            {canDelete && (
-                              <button
-                                type="button"
-                                className="link"
-                                aria-label="Delete comment"
-                                onClick={() => handleDeleteComment(c.id)}
-                              >
-                                Delete
-                              </button>
-                            )}
-                          </div>
-                          <div>{c.body}</div>
-                        </div>
-                      );
-                    })
-                  )}
+              )}
+            </div>
 
-                  {call.segments.length > 0 && (
-                    <form onSubmit={handleRailCommentSubmit} style={{ marginTop: 12 }}>
-                      <label htmlFor="rail-comment-box" style={{ marginTop: 0 }}>
-                        Add coaching note
-                      </label>
-                      <textarea
-                        id="rail-comment-box"
-                        maxLength={2000}
-                        style={{ minHeight: 68, fontFamily: "inherit" }}
-                        placeholder="Add a comment on this call…"
-                        value={railNoteBody}
-                        onChange={(e) => setRailNoteBody(e.target.value)}
-                      />
-                      <div className="row-actions">
-                        <button className="btn primary" type="submit" disabled={commentBusy || !railNoteBody.trim()}>
-                          Post comment
-                        </button>
-                      </div>
-                    </form>
+            {call.segments.length > 0 && (
+              <div className="rail-section no-print">
+                <div className="rail-title">
+                  <span>Follow-up</span>
+                </div>
+                <div className="row-actions" style={{ marginTop: 0 }}>
+                  <button className="btn" type="button" disabled={fuBusy} onClick={handleDraftFollowUp}>
+                    Draft follow-up email
+                  </button>
+                  {fuDraft !== null && (
+                    <button className="btn ghost" type="button" onClick={handleCopyFollowUp}>
+                      Copy
+                    </button>
                   )}
                 </div>
-              )}
-            </aside>
-          )}
+                {(showFollowUp || fuDraft !== null) && (
+                  <>
+                    {fuDraft !== null && (
+                      <textarea
+                        ref={fuBoxRef}
+                        aria-label="Follow-up email draft"
+                        style={{ minHeight: 160, fontFamily: "inherit", marginTop: 8 }}
+                        value={fuDraft}
+                        onChange={(e) => setFuDraft(e.target.value)}
+                      />
+                    )}
+                    {fuMsg.text && (
+                      <div className={fuMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
+                        {fuMsg.text}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {speakers.length > 0 && (
+              <div className="rail-section no-print">
+                <div className="rail-title">
+                  <span>Speakers</span>
+                  <button
+                    type="button"
+                    className="linkish"
+                    aria-expanded={showManageSpeakers}
+                    onClick={() => setShowManageSpeakers((v) => !v)}
+                  >
+                    {showManageSpeakers ? "Hide" : "Edit"}
+                  </button>
+                </div>
+                {showManageSpeakers && (
+                  <form className="speakers" onSubmit={handleSaveSpeakers}>
+                    <p className="help" style={{ margin: "0 0 4px" }}>
+                      {call.rep_speaker
+                        ? "Rename speakers or change who the rep is."
+                        : "Who is the rep? (Guessed: whoever spoke first.)"}
+                    </p>
+                    {speakers.map((orig, i) => (
+                      <div key={orig} className="spk-row">
+                        <input
+                          type="text"
+                          id={`spk-name-${i}`}
+                          aria-label={`Name for ${orig}`}
+                          maxLength={40}
+                          value={speakerNames[orig] ?? orig}
+                          onChange={(e) =>
+                            setSpeakerNames((prev) => ({
+                              ...prev,
+                              [orig]: e.target.value,
+                            }))
+                          }
+                        />
+                        <label>
+                          <input
+                            type="radio"
+                            name="rep"
+                            value={orig}
+                            checked={repSpeaker === orig}
+                            onChange={() => setRepSpeaker(orig)}
+                          />
+                          Rep
+                        </label>
+                      </div>
+                    ))}
+                    <div className="row-actions">
+                      <button className="btn" type="submit" disabled={spkBusy}>
+                        Save and re-analyze
+                      </button>
+                      <span className={spkMsg.isError ? "msg error" : "msg"} role="status">
+                        {spkMsg.text}
+                      </span>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+          </aside>
+
         </div>
       )}
 
