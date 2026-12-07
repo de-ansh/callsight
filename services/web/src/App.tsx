@@ -7,7 +7,9 @@ import { CallDetailPage } from "./pages/CallDetailPage";
 import { CallsPage } from "./pages/CallsPage";
 import { DealDetailPage } from "./pages/DealDetailPage";
 import { DealsPage } from "./pages/DealsPage";
+import { ImportsPage } from "./pages/ImportsPage";
 import { OverviewPage } from "./pages/OverviewPage";
+import { ReviewInboxPage } from "./pages/ReviewInboxPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignInPage } from "./pages/SignInPage";
 import { TrendsPage } from "./pages/TrendsPage";
@@ -33,6 +35,8 @@ export function AppRoutes() {
           }
         />
         <Route path="/overview" element={<RequireAuth><OverviewPage /></RequireAuth>} />
+        <Route path="/reviews" element={<RequireAuth><ReviewInboxPage /></RequireAuth>} />
+        <Route path="/imports" element={<RequireAuth><ImportsPage /></RequireAuth>} />
         <Route
           path="/calls/:id"
           element={

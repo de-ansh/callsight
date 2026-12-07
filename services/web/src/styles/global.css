@@ -261,7 +261,7 @@ main {
   }
 
   .workspace-nav {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .workspace-nav a {
@@ -1731,4 +1731,185 @@ dialog.confirm-dialog .dialog-actions {
     max-height: none;
     overflow: visible;
   }
+}
+
+.saved-call-views {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-alt);
+}
+
+.saved-call-views summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.saved-view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.saved-view-controls input,
+.saved-view-controls select {
+  width: min(240px, 100%);
+}
+
+.review-filters {
+  margin-bottom: 16px;
+}
+
+.review-filters button {
+  padding-inline: 10px;
+}
+
+.review-results {
+  display: grid;
+  gap: 12px;
+}
+
+.review-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 12px 24px;
+}
+
+.review-card h2,
+.review-card p {
+  margin-block: 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.review-card h2 {
+  font-size: 16px;
+}
+
+.review-edit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+}
+
+.review-edit label {
+  margin: 0;
+  min-width: 0;
+}
+
+.review-edit select,
+.review-edit input {
+  display: block;
+  margin-top: 4px;
+}
+
+.review-edit input[type="date"] {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-deep);
+  color: var(--text);
+  font: inherit;
+}
+
+.review-actions,
+.review-edit .error {
+  grid-column: 1 / -1;
+}
+
+.review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-notice {
+  color: var(--low);
+}
+
+@media (max-width: 620px) {
+  .review-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-nav a {
+    gap: 5px;
+    font-size: 12px;
+  }
+
+  .workspace-nav svg {
+    flex: 0 0 14px;
+  }
+
+  .workspace-nav a {
+    white-space: normal;
+  }
+}
+
+.import-toolbar,
+.import-actions,
+.import-card-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.import-toolbar {
+  margin-bottom: 16px;
+}
+
+.import-toolbar select {
+  width: auto;
+}
+
+.import-list {
+  display: grid;
+  gap: 12px;
+}
+
+.import-card-header {
+  justify-content: space-between;
+}
+
+.import-card h2,
+.import-card p {
+  margin-block: 0 6px;
+  overflow-wrap: anywhere;
+}
+
+.import-card h2 {
+  font-size: 16px;
+}
+
+.import-card details {
+  margin-top: 10px;
+}
+
+.import-card summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent-light);
+}
+
+.import-events {
+  list-style: none;
+  padding: 0;
+}
+
+.import-events li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.import-pages {
+  margin-top: 16px;
 }

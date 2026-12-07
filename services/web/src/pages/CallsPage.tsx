@@ -5,20 +5,24 @@ import { api } from "../api/endpoints";
 import { AddCallPanel } from "../components/AddCallPanel";
 import { Chip } from "../components/Chip";
 import { SearchIcon } from "../components/Icons";
+import { SavedCallViews, type CallFilters } from "../components/SavedCallViews";
 import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
 import type { CallStatus, CallSummary, SearchHit } from "../types/api";
 import { fmtDate, fmtTime, shortId } from "../utils/format";
 
-const savedSearch = { q: "", meaning: false };
+const recentSearches = new Map<string, Pick<CallFilters, "query" | "meaning">>();
+const defaultSearch = { query: "", meaning: false };
 
 export function CallsPage() {
   const { me, handleAuthError } = useAuth();
   const navigate = useNavigate();
 
-  const [query, setQuery] = useState(savedSearch.q);
-  const [debouncedQuery, setDebouncedQuery] = useState(savedSearch.q);
-  const [meaningMode, setMeaningMode] = useState(() => (me?.semantic_search ? savedSearch.meaning : false));
+  const accountKey = JSON.stringify([me?.org_id, me?.actor]);
+  const previous = recentSearches.get(accountKey) ?? defaultSearch;
+  const [query, setQuery] = useState(previous.query);
+  const [debouncedQuery, setDebouncedQuery] = useState(previous.query);
+  const [meaningMode, setMeaningMode] = useState(Boolean(me?.semantic_search) && previous.meaning);
   const [statusFilter, setStatusFilter] = useState<CallStatus | "">("");
   const [searchParams, setSearchParams] = useSearchParams();
   const [showFirstCallForm, setShowFirstCallForm] = useState(false);
@@ -46,26 +50,28 @@ export function CallsPage() {
 
   const pollRef = useRef<number | null>(null);
   const autoOpenedEmpty = useRef(false);
+  const requestVersion = useRef(0);
 
   const effectiveMeaning = Boolean(me?.semantic_search) && meaningMode;
 
   useEffect(() => {
-    savedSearch.q = query;
     const t = window.setTimeout(() => setDebouncedQuery(query), 300);
     return () => window.clearTimeout(t);
   }, [query]);
 
   useEffect(() => {
-    savedSearch.meaning = meaningMode;
-  }, [meaningMode]);
+    recentSearches.set(accountKey, { query, meaning: meaningMode });
+  }, [accountKey, query, meaningMode]);
 
   const loadCalls = useCallback(async () => {
     if (pollRef.current !== null) {
       window.clearTimeout(pollRef.current);
       pollRef.current = null;
     }
+    const version = ++requestVersion.current;
     try {
       const list = await api.listCalls({ q: debouncedQuery, status: statusFilter, limit: 200 });
+      if (version !== requestVersion.current) return;
       setCalls(list);
       setCallsError(null);
       if (!list.length && !debouncedQuery.trim() && !statusFilter && !autoOpenedEmpty.current) {
@@ -78,7 +84,7 @@ export function CallsPage() {
         }, 4000);
       }
     } catch (err) {
-      if (!handleAuthError(err)) {
+      if (version === requestVersion.current && !handleAuthError(err)) {
         setCallsError(err instanceof Error ? err.message : "Failed to load calls");
       }
     }
@@ -89,6 +95,7 @@ export function CallsPage() {
       window.clearTimeout(pollRef.current);
       pollRef.current = null;
     }
+    const version = ++requestVersion.current;
     const q = debouncedQuery.trim();
     if (!q) {
       setHits([]);
@@ -98,11 +105,12 @@ export function CallsPage() {
     }
     try {
       const res = await api.searchMeaning(q, 30);
+      if (version !== requestVersion.current) return;
       setHits(res.results);
       setPendingIndexCount(res.calls_pending);
       setSearchError(null);
     } catch (err) {
-      if (!handleAuthError(err)) {
+      if (version === requestVersion.current && !handleAuthError(err)) {
         setSearchError(err instanceof Error ? err.message : "Search failed");
       }
     }
@@ -115,6 +123,7 @@ export function CallsPage() {
       void loadCalls();
     }
     return () => {
+      requestVersion.current++;
       if (pollRef.current !== null) {
         window.clearTimeout(pollRef.current);
         pollRef.current = null;
@@ -245,6 +254,21 @@ export function CallsPage() {
             </select>
           )}
         </div>
+
+        {me && (
+          <SavedCallViews
+            key={accountKey}
+            storageKey={`callsight.callViews.${accountKey}`}
+            filters={{ query, status: effectiveMeaning ? "" : statusFilter, meaning: effectiveMeaning }}
+            canSearchMeaning={me.semantic_search}
+            onApply={(filters) => {
+              setQuery(filters.query);
+              setDebouncedQuery(filters.query);
+              setStatusFilter(filters.status);
+              setMeaningMode(filters.meaning);
+            }}
+          />
+        )}
 
         <div className="table-wrapper" role="region" tabIndex={0} aria-label="Calls table">
           {effectiveMeaning ? (

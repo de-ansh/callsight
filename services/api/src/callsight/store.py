@@ -6,6 +6,7 @@ import atexit
 import threading
 from contextlib import AbstractContextManager
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -98,9 +99,12 @@ def create_queued_call(
         )
 
 
-def set_recording_key(conn: psycopg.Connection, call_id: UUID, key: str) -> None:
+def set_recording_key(conn: psycopg.Connection, call_id: UUID, claimed_at: datetime, key: str) -> None:
     with conn.transaction():
-        conn.execute("UPDATE calls SET recording_key = %s WHERE id = %s", (key, call_id))
+        conn.execute(
+            "UPDATE calls SET recording_key = %s WHERE id = %s AND status = 'processing' AND claimed_at = %s",
+            (key, call_id, claimed_at),
+        )
 
 
 def recording_key(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> str | None:
@@ -466,27 +470,32 @@ def claim_job(conn: psycopg.Connection) -> dict[str, Any] | None:
     """Atomically take the oldest queued (or stale) audio job; safe with several workers."""
     with conn.transaction():
         return conn.execute(
-            "UPDATE calls SET status = 'processing', claimed_at = now(), error = NULL"
+            "UPDATE calls SET status = 'processing', claimed_at = clock_timestamp(), error = NULL, import_failure_code = NULL"
             " WHERE id = (SELECT id FROM calls"
             "   WHERE status = 'queued'"
             f"     OR (status = 'processing' AND claimed_at < now() - interval '{STALE_CLAIM}')"
             "   ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)"
-            " RETURNING id, org_id, external_id, recording_key, recording_url, speaker_names, rep_speaker"
+            " RETURNING id, org_id, external_id, recording_key, recording_url, speaker_names, rep_speaker, claimed_at"
         ).fetchone()
 
 
-def complete_job(conn: psycopg.Connection, call_id: UUID, transcript: Transcript, report: CallReport,
-                 rep_speaker: str | None = None) -> None:
+def complete_job(
+    conn: psycopg.Connection, call_id: UUID, claimed_at: datetime, transcript: Transcript, report: CallReport,
+    rep_speaker: str | None = None,
+) -> bool:
     with conn.transaction():
-        conn.execute(
+        updated = conn.execute(
             "UPDATE calls SET status = 'done', duration_s = %s, summary = %s, talk_share = %s, rep_speaker = %s,"
-            " stats = %s WHERE id = %s",
-            (report.duration_s, report.summary, Jsonb(report.talk_share), rep_speaker, Jsonb(report.stats), call_id),
+            " stats = %s, claimed_at = NULL WHERE id = %s AND status = 'processing' AND claimed_at = %s",
+            (report.duration_s, report.summary, Jsonb(report.talk_share), rep_speaker, Jsonb(report.stats),
+             call_id, claimed_at),
         )
-        # A stale claim can be retried while the first worker still finishes; last write wins.
+        if not updated.rowcount:
+            return False
         conn.execute("DELETE FROM segments WHERE call_id = %s", (call_id,))
         conn.execute("DELETE FROM insights WHERE call_id = %s", (call_id,))
         _insert_results(conn, call_id, transcript, report)
+    return True
 
 
 def load_transcript(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> tuple[Transcript, dict[str, Any]] | None:
@@ -543,12 +552,52 @@ def claim_reanalysis(conn: psycopg.Connection, org_id: UUID) -> UUID | None:
     return row["id"] if row else None
 
 
-def fail_job(conn: psycopg.Connection, call_id: UUID, error: str) -> None:
+def fail_job(
+    conn: psycopg.Connection, call_id: UUID, claimed_at: datetime, error: str, failure_code: str,
+) -> None:
     with conn.transaction():
         conn.execute(
-            "UPDATE calls SET status = 'failed', error = %s WHERE id = %s AND status <> 'done'",
-            (error[:2000], call_id),
+            "UPDATE calls SET status = 'failed', error = %s, import_failure_code = %s, claimed_at = NULL"
+            " WHERE id = %s AND status = 'processing' AND claimed_at = %s",
+            (error[:2000], failure_code, call_id, claimed_at),
         )
+
+
+def retry_import(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> bool:
+    """Requeue the existing call once, preserving its import source and identifier."""
+    return bool(conn.execute(
+        "UPDATE calls SET status = 'queued', claimed_at = NULL, error = NULL, import_failure_code = NULL"
+        " WHERE id = %s AND org_id = %s AND status = 'failed'"
+        " AND (recording_key IS NOT NULL OR recording_url IS NOT NULL)",
+        (call_id, org_id),
+    ).rowcount)
+
+
+def list_imports(
+    conn: psycopg.Connection, org_id: UUID, status: str | None, limit: int, offset: int,
+) -> list[dict[str, Any]]:
+    where, params = _call_filters(org_id, None, status)
+    return conn.execute(
+        "SELECT c.id, c.external_id, c.source, c.status, c.created_at, c.import_failure_code AS failure_code,"
+        " c.status = 'failed' AND (c.recording_key IS NOT NULL OR c.recording_url IS NOT NULL) AS can_retry"
+        f" FROM calls c WHERE {' AND '.join(where)} ORDER BY c.created_at DESC, c.id LIMIT %s OFFSET %s",
+        (*params, limit, offset),
+    ).fetchall()
+
+
+def import_history(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str, Any] | None:
+    rows = conn.execute(
+        "SELECT e.status, e.failure_code, e.occurred_at"
+        " FROM calls c LEFT JOIN LATERAL ("
+        "   SELECT id, status, failure_code, occurred_at FROM call_import_events"
+        "   WHERE call_id = c.id ORDER BY id DESC LIMIT 101"
+        " ) e ON true WHERE c.id = %s AND c.org_id = %s ORDER BY e.id DESC",
+        (call_id, org_id),
+    ).fetchall()
+    if not rows:
+        return None
+    # Calls imported before tracking have a list status but may have no recorded timeline.
+    return {"events": rows[:100] if rows[0]["occurred_at"] is not None else [], "has_older": len(rows) > 100}
 
 
 def _call_filters(org_id: UUID, query: str | None, status: str | None, days: int | None = None
@@ -659,6 +708,62 @@ def list_calls(
         " GROUP BY c.id ORDER BY c.created_at DESC, c.id LIMIT %s OFFSET %s",
         (*params, limit, offset),
     ).fetchall()
+
+
+def review_assignees(conn: psycopg.Connection, org_id: UUID, actor: str) -> list[str]:
+    """Workspace members who have signed in under a domain still allowed for this org."""
+    rows = conn.execute(
+        "SELECT DISTINCT a.actor FROM audit_log a JOIN org_domains d"
+        " ON d.org_id = a.org_id AND d.domain = split_part(a.target, '@', -1)"
+        " WHERE a.org_id = %s AND a.action = 'user.sign_in' AND a.actor = 'user:' || a.target"
+        " ORDER BY a.actor",
+        (org_id,),
+    ).fetchall()
+    return [actor, *(row["actor"] for row in rows if row["actor"] != actor)]
+
+
+def list_reviews(
+    conn: psycopg.Connection, org_id: UUID, actor: str, view: str, limit: int, offset: int,
+) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT c.id, c.external_id, c.created_at, c.review_assignee AS assignee,"
+        " c.review_due_on AS due_on, c.reviewed_at, c.reviewed_by, flags.high_count, flags.medium_count"
+        " FROM calls c CROSS JOIN LATERAL ("
+        "   SELECT count(*) FILTER (WHERE severity = 'high') AS high_count,"
+        "          count(*) FILTER (WHERE severity = 'medium') AS medium_count"
+        "   FROM insights WHERE call_id = c.id AND severity IN ('high', 'medium')"
+        " ) flags"
+        " WHERE c.org_id = %s AND c.status = 'done'"
+        " AND (c.reviewed_at IS NOT NULL) = %s AND (NOT %s OR c.review_assignee = %s)"
+        " AND (flags.high_count + flags.medium_count > 0 OR c.review_assignee IS NOT NULL"
+        "      OR c.review_due_on IS NOT NULL OR c.reviewed_at IS NOT NULL)"
+        " ORDER BY c.reviewed_at DESC NULLS LAST, c.review_due_on NULLS LAST,"
+        " flags.high_count DESC, flags.medium_count DESC, c.created_at DESC, c.id"
+        " LIMIT %s OFFSET %s",
+        (org_id, view == "reviewed", view == "mine", actor, limit, offset),
+    ).fetchall()
+
+
+def update_review(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, actor: str, changes: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Apply only supplied fields, so independent edits do not overwrite each other."""
+    reviewed = changes.get("reviewed", False)
+    return conn.execute(
+        "UPDATE calls SET"
+        " review_assignee = CASE WHEN %s THEN %s ELSE review_assignee END,"
+        " review_due_on = CASE WHEN %s THEN %s ELSE review_due_on END,"
+        " reviewed_at = CASE WHEN NOT %s THEN reviewed_at"
+        "                    WHEN %s THEN COALESCE(reviewed_at, now()) END,"
+        " reviewed_by = CASE WHEN NOT %s THEN reviewed_by"
+        "                    WHEN %s THEN COALESCE(reviewed_by, %s) END"
+        " WHERE id = %s AND org_id = %s AND status = 'done'"
+        " RETURNING review_assignee AS assignee, review_due_on AS due_on, reviewed_at, reviewed_by",
+        (
+            "assignee" in changes, changes.get("assignee"), "due_on" in changes, changes.get("due_on"),
+            "reviewed" in changes, reviewed, "reviewed" in changes, reviewed, actor, call_id, org_id,
+        ),
+    ).fetchone()
 
 
 def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str, Any] | None:

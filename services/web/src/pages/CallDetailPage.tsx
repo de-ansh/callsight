@@ -584,7 +584,10 @@ export function CallDetailPage() {
       {call.status !== "done" ? (
         <div className="panel">
           {call.status === "failed" ? (
-            <p className="error">{call.error || "Processing failed."}</p>
+            <>
+              <p className="error">{call.error || "Processing failed."}</p>
+              <Link to="/imports?status=failed">View failed imports and retry</Link>
+            </>
           ) : (
             <p>Transcribing and analyzing in the background. This page refreshes by itself.</p>
           )}

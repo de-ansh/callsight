@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import datetime
+from uuid import UUID
 import tempfile
 import time
 from pathlib import Path, PurePath
@@ -37,32 +39,41 @@ def process_one(settings: Settings, asr) -> bool:
     if job is None:
         return False
     call_id = job["id"]
+    claimed_at = job["claimed_at"]
+    stage = "download"
     log.info("processing call %s", call_id)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             if job["recording_key"]:
                 path = f"{tmp}/recording{PurePath(job['recording_key']).suffix}"
                 recordings.download(settings, job["recording_key"], path)
+                stage = "transcription"
                 transcript = asr.transcribe(path, job["external_id"])
             elif _extension(job["recording_url"]) == ".vtt":  # a connector handed over a ready transcript
                 remote.fetch(job["recording_url"], f"{tmp}/transcript.vtt")
+                stage = "transcription"
                 text = vtt_to_text(Path(f"{tmp}/transcript.vtt").read_text(encoding="utf-8", errors="replace"))
                 transcript = create("asr", "text").transcribe(text, job["external_id"])
             else:  # handed over by a connector as a URL: fetch it into storage first
-                path = _fetch_into_storage(settings, call_id, job["recording_url"], tmp)
+                path = _fetch_into_storage(settings, call_id, claimed_at, job["recording_url"], tmp)
+                stage = "transcription"
                 transcript = asr.transcribe(path, job["external_id"])
+        stage = "analysis"
         transcript, rep = name_speakers(transcript, job.get("speaker_names"), job.get("rep_speaker"))
         with store.connect(settings.database_url) as conn:
             competitors = store.org_competitors(conn, job["org_id"])
             call_settings = auth.settings_for_org(conn, job["org_id"], settings)
         report = analyze_transcript(transcript, settings=call_settings, extra_competitors=competitors, rep_speaker=rep)
         with store.connect(settings.database_url) as conn:
-            store.complete_job(conn, call_id, transcript, report, rep)
-        log.info("call %s done: %d segments, %d insights", call_id, len(transcript.segments), len(report.insights))
+            completed = store.complete_job(conn, call_id, claimed_at, transcript, report, rep)
+        if completed:
+            log.info("call %s done: %d segments, %d insights", call_id, len(transcript.segments), len(report.insights))
     except Exception as exc:  # one bad recording must not stop the worker
         log.exception("call %s failed", call_id)
+        if isinstance(exc, remote.RemoteHTTPError) and exc.status in (401, 403, 404, 410):
+            stage = "source_unavailable"
         with store.connect(settings.database_url) as conn:
-            store.fail_job(conn, call_id, f"{type(exc).__name__}: {exc}")
+            store.fail_job(conn, call_id, claimed_at, f"{type(exc).__name__}: {exc}", stage)
     return True
 
 
@@ -101,7 +112,7 @@ def _extension(url: str) -> str:
     return PurePath(parts.path).suffix.lower() or PurePath(parts.fragment).suffix.lower()
 
 
-def _fetch_into_storage(settings: Settings, call_id, url: str, tmp: str) -> str:
+def _fetch_into_storage(settings: Settings, call_id: UUID, claimed_at: datetime, url: str, tmp: str) -> str:
     ext = _extension(url)
     if ext not in recordings.AUDIO_TYPES:
         raise ValueError(f"recording_url must end in one of {sorted(recordings.AUDIO_TYPES)}")
@@ -110,7 +121,7 @@ def _fetch_into_storage(settings: Settings, call_id, url: str, tmp: str) -> str:
     key = f"{call_id}/recording{ext}"
     recordings.upload_file(settings, key, path, recordings.AUDIO_TYPES[ext])
     with store.connect(settings.database_url) as conn:
-        store.set_recording_key(conn, call_id, key)  # retries and playback use the stored copy
+        store.set_recording_key(conn, call_id, claimed_at, key)  # retries and playback use the stored copy
     return path
 
 

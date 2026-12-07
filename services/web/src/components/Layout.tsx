@@ -7,8 +7,10 @@ import { WaveformIcon } from "./Icons";
 const NAV_ITEMS = [
   { key: "overview", to: "/overview", label: "Overview", icon: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" },
   { key: "calls", to: "/", label: "Calls", icon: "M3 12h2m3-4v8m4-12v16m4-12v8m3-4h2" },
+  { key: "reviews", to: "/reviews", label: "Review inbox", icon: "M4 4h16v16H4zM4 13h5l1 3h4l1-3h5" },
   { key: "deals", to: "/deals", label: "Deals", icon: "M3 7h18v13H3zM8 7V4h8v3M3 12h18m-10 0v2h2v-2" },
   { key: "trends", to: "/trends", label: "Trends", icon: "M3 3v18h18M7 14l4-4 4 2 6-6" },
+  { key: "imports", to: "/imports", label: "Imports", icon: "M4 15v5h16v-5M12 4v11m-4-4 4 4 4-4" },
   { key: "audit", to: "/audit", label: "Audit log", icon: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h4" },
   { key: "settings", to: "/settings", label: "Settings", icon: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4" },
 ] as const;

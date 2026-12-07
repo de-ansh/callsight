@@ -20,7 +20,7 @@ from .config import Settings
 from .deps import require_admin, require_key  # re-exported for test overrides
 from .migrate import migrate
 from .providers.ollama_llm import ollama_embed  # re-exported for test overrides
-from .routers import analytics, calls, connectors, deals, health, settings
+from .routers import analytics, calls, connectors, deals, health, imports, reviews, settings
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # about 8 hours of 128 kbps mp3
 MAX_BODY_BYTES = 10 * 1024 * 1024  # every other request; a long call's transcript is well under 1 MB
@@ -110,6 +110,8 @@ app.include_router(sso.router)
 app.include_router(health.router)
 app.include_router(calls.router)
 app.include_router(deals.router)
+app.include_router(reviews.router)
+app.include_router(imports.router)
 app.include_router(analytics.router)
 app.include_router(settings.router)
 app.include_router(connectors.router)

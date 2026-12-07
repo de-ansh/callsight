@@ -17,6 +17,12 @@ class UnsafeURL(ValueError):
     pass
 
 
+class RemoteHTTPError(ValueError):
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(f"recording_url returned HTTP {status}")
+
+
 def check_url(url: str) -> str:
     """Allow only https URLs whose host resolves exclusively to public addresses (SSRF guard).
     Returns one of the checked addresses, so the caller can connect to exactly that one."""
@@ -67,7 +73,7 @@ def _get(url: str, path: str, max_bytes: int) -> str | None:
         if response.status in (301, 302, 303, 307, 308) and response.getheader("location"):
             return response.getheader("location")
         if response.status != 200:
-            raise ValueError(f"recording_url returned HTTP {response.status}")
+            raise RemoteHTTPError(response.status)
         with open(path, "wb") as out:
             size = 0
             while chunk := response.read(1 << 20):

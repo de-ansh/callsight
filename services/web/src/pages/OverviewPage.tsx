@@ -97,6 +97,7 @@ export function OverviewPage() {
                 <section className="panel" aria-labelledby="overview-attention">
                   <div className="overview-card-head">
                     <h2 id="overview-attention">Needs attention</h2>
+                    <Link to="/reviews">Open review inbox →</Link>
                   </div>
                   {data.trends.needs_attention.length ? (
                     <ul className="overview-attention">

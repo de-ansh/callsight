@@ -96,6 +96,147 @@ describe("Callsight React UI", () => {
     expect(screen.queryByRole("tab", { name: "Paste a transcript" })).not.toBeInTheDocument();
   });
 
+  it("remembers named call filters in this browser and keeps them scoped to the signed-in account", async () => {
+    let orgId = "views-org-1";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:dev", org_id: orgId, admin: false, semantic_search: false });
+      }
+      if (url.startsWith("/v1/calls?")) {
+        return jsonResponse([{
+          id: "c1", external_id: "Acme renewal", source: "text", status: "done", score: 82,
+          created_at: "2026-12-01T10:00:00Z", high_count: 0, medium_count: 0, insight_count: 0,
+        }]);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const first = render(<App />);
+    const search = await screen.findByRole("searchbox", { name: "Search calls" });
+    await userEvent.type(search, "renewal");
+    await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "done");
+    await userEvent.click(screen.getByText("Saved views", { selector: "summary" }));
+    await userEvent.type(screen.getByLabelText("New view name"), "Completed renewals");
+    await userEvent.click(screen.getByRole("button", { name: "Save current filters" }));
+    expect(screen.getByRole("option", { name: "Completed renewals" })).toBeInTheDocument();
+
+    const accountStorage = localStorage.getItem('callsight.callViews.["views-org-1","key:dev"]');
+    expect(accountStorage).toContain('"status":"done"');
+    first.unmount();
+
+    const returning = render(<App />);
+    await userEvent.click(await screen.findByText("Saved views (1)", { selector: "summary" }));
+    await userEvent.clear(screen.getByRole("searchbox", { name: "Search calls" }));
+    await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "failed");
+    await userEvent.selectOptions(screen.getByLabelText("Saved call view"), "Completed renewals");
+    fetchMock.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Apply view" }));
+    expect(screen.getByRole("searchbox", { name: "Search calls" })).toHaveValue("renewal");
+    expect(screen.getByLabelText("Filter by status")).toHaveValue("done");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/v1/calls?limit=200&q=renewal&status=done",
+      expect.anything(),
+    );
+    returning.unmount();
+
+    orgId = "views-org-2";
+    render(<App />);
+    await userEvent.click(await screen.findByText("Saved views", { selector: "summary" }));
+    expect(screen.queryByRole("option", { name: "Completed renewals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search calls" })).toHaveValue("");
+  });
+
+  it("saves review ownership and moves a completed review to the reviewed queue", async () => {
+    window.location.hash = "#/reviews";
+    const call = {
+      id: "review-c1", external_id: "Renewal review", created_at: "2026-12-01T10:00:00Z",
+      assignee: null as string | null, due_on: null as string | null, reviewed_at: null as string | null,
+      reviewed_by: null as string | null, high_count: 1, medium_count: 0,
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: false, semantic_search: false });
+      }
+      if (url.startsWith("/v1/reviews?")) {
+        const reviewedView = url.includes("view=reviewed");
+        return jsonResponse({
+          calls: Boolean(call.reviewed_at) === reviewedView ? [call] : [],
+          assignees: ["key:dev"], has_more: false,
+        });
+      }
+      if (url === "/v1/calls/review-c1/review" && init?.method === "PATCH") {
+        const update = JSON.parse(String(init.body));
+        if ("assignee" in update) call.assignee = update.assignee;
+        if ("due_on" in update) call.due_on = update.due_on;
+        if (update.reviewed) {
+          call.reviewed_at = "2026-12-02T10:00:00Z";
+          call.reviewed_by = "key:dev";
+        }
+        return jsonResponse(call);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+    const row = await screen.findByRole("article", { name: "Renewal review" });
+    expect(within(row).getByRole("link", { name: "Renewal review" })).toHaveAttribute("href", "#/calls/review-c1");
+    await userEvent.selectOptions(within(row).getByLabelText("Assigned to"), "key:dev");
+    await userEvent.type(within(row).getByLabelText("Follow-up date"), "2026-12-10");
+    await userEvent.click(within(row).getByRole("button", { name: "Save details" }));
+    expect(fetchMock).toHaveBeenCalledWith("/v1/calls/review-c1/review", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ assignee: "key:dev", due_on: "2026-12-10" }),
+    }));
+    await userEvent.click(await screen.findByRole("button", { name: "Mark reviewed" }));
+    expect(await screen.findByText("No calls are waiting for review.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /^Reviewed$/ }));
+    expect(await screen.findByRole("button", { name: "Reopen review" })).toBeVisible();
+  });
+
+  it("shows import failures and requeues the existing call from the imports page", async () => {
+    window.location.hash = "#/imports";
+    let status = "failed";
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: false, semantic_search: false });
+      }
+      if (url.startsWith("/v1/imports?")) {
+        return jsonResponse({
+          imports: [{
+            id: "call-1", external_id: "Renewal recording", source: "zoom", status,
+            created_at: "2026-12-01T10:00:00Z", failure_code: "source_unavailable", can_retry: status === "failed",
+          }],
+          has_more: false,
+        });
+      }
+      if (url === "/v1/imports/call-1/history") {
+        return jsonResponse({
+          events: [{ status: "failed", failure_code: "source_unavailable", occurred_at: "2026-12-01T10:15:00Z" }],
+          has_older: false,
+        });
+      }
+      if (url === "/v1/imports/call-1/retry" && init?.method === "POST") {
+        status = "queued";
+        return jsonResponse({ id: "call-1", status }, 202);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+    const row = await screen.findByRole("article", { name: "Renewal recording" });
+    expect(within(row).getByText(/the provider refused/i)).toBeVisible();
+    await userEvent.click(within(row).getByRole("button", { name: "Retry import" }));
+    expect(await screen.findByText("Retry queued · Renewal recording")).toBeVisible();
+    expect(await within(row).findByText("queued")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith("/v1/imports/call-1/retry", expect.objectContaining({ method: "POST" }));
+    expect(within(row).getByRole("link", { name: "Renewal recording" })).toHaveAttribute("href", "#/calls/call-1");
+  });
+
   it("renders call detail, highlights evidence on click, and confirms delete via native dialog", async () => {
     localStorage.setItem("callsight.apiKey", "cs_test");
     window.location.hash = "#/calls/call-123";
