@@ -12,7 +12,7 @@ transcript lines that support it.
 > been measured on synthetic calls so far. Run it behind a reverse proxy for TLS and rate
 > limiting. See the [roadmap](docs/roadmap.md).
 
-![A call in ReplayCue: summary, talk share, a flagged pricing concern linked to the transcript line it came from](docs/images/call.png)
+![ReplayCue review workspace: a fictional pricing objection linked to the buyer’s words at 07:42](docs/images/replaycue-call.png)
 
 ## Why
 
