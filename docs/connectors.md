@@ -7,7 +7,7 @@ Both connectors bring meetings in without uploads. Set them up on the **Settings
 
 ## Zoom
 
-Zoom posts a webhook when a cloud recording is ready. Callsight checks its signature, then the
+Zoom posts a webhook when a cloud recording is ready. ReplayCue checks its signature, then the
 worker downloads the meeting's **transcript** if Zoom made one (it names each speaker), otherwise
 the **audio** (M4A, else MP4), and analyzes it.
 
@@ -16,7 +16,7 @@ cloud recording settings.
 
 1. In the [Zoom App Marketplace](https://marketplace.zoom.us/), create a **General app** (or a
    *Webhook only* app) for your account.
-2. Under **Features → Access**, copy the **Secret Token**. In Callsight, an administrator pastes it
+2. Under **Features → Access**, copy the **Secret Token**. In ReplayCue, an administrator pastes it
    into Settings → Zoom → Secret Token.
 3. Under **Event subscriptions**, add one subscription with the **endpoint URL** shown in Settings,
    and pick **one** of these events:
@@ -26,9 +26,9 @@ cloud recording settings.
      Zoom's transcript. Speaker names are better; it arrives later.
 
    Subscribing to both imports each meeting twice.
-4. Zoom validates the URL when you save; Callsight answers that check automatically.
+4. Zoom validates the URL when you save; ReplayCue answers that check automatically.
 
-Callsight downloads with the short-lived `download_token` Zoom puts in the event (valid 24 hours),
+ReplayCue downloads with the short-lived `download_token` Zoom puts in the event (valid 24 hours),
 so no Zoom API credentials are stored. If a call fails with "HTTP 401" or "HTTP 403", the event
 arrived without a usable token: check the app's recording scopes and that recordings aren't
 restricted to signed-in viewers.
@@ -46,7 +46,7 @@ meeting that two connected people attended is imported once.
 Needs: a Google Workspace plan that includes Meet transcripts, with transcripts turned on for the
 meeting (Meet → Activities → Transcripts, or *Transcribe automatically* in the calendar invite).
 
-Server setup (once, by whoever runs Callsight):
+Server setup (once, by whoever runs ReplayCue):
 
 1. In [Google Cloud console](https://console.cloud.google.com/), in a project of your Workspace:
    enable the **Google Meet REST API**.
@@ -79,7 +79,7 @@ call's summary, score and a link back as a note on the HubSpot deal.
 
 1. In HubSpot: **Settings → Integrations → Private apps → Create a private app**, with the scopes
    `crm.objects.deals.read` and `crm.objects.deals.write` (the second is for notes).
-2. In Callsight, an administrator pastes the app's access token into Settings → HubSpot. Callsight
+2. In ReplayCue, an administrator pastes the app's access token into Settings → HubSpot. ReplayCue
    checks it with HubSpot and stores it encrypted with `CALLSIGHT_SECRET_KEY` (required).
 3. **Sync deals now** imports or updates every deal. Run it again to pick up new ones; there is no
    automatic sync yet.

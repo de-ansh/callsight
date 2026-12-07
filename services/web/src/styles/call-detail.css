@@ -1,4 +1,4 @@
-/* ReplayCue design-system roles, scoped to the existing Callsight call review. */
+/* ReplayCue design-system roles, scoped to the call review page. */
 .call-workspace.call-review,
 .call-review-header {
   --accent: #244aca;

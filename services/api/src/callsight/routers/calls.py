@@ -140,7 +140,7 @@ def set_call_deal(call_id: UUID, body: CallDeal, principal: Principal = Depends(
             filter(
                 None,
                 [
-                    f"Call analyzed by Callsight: {call['call_id'] or call_id}",
+                    f"Call analyzed by ReplayCue: {call['call_id'] or call_id}",
                     call["summary"],
                     f"Call score: {score}/100" if score is not None else None,
                     f"{settings.public_url}/#/calls/{call_id}",

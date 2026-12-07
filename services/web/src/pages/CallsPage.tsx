@@ -142,7 +142,7 @@ export function CallsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `callsight-calls-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `replaycue-calls-${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
