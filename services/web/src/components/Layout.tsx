@@ -16,7 +16,7 @@ const NAV_ITEMS = [
 ] as const;
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { me, version, signOut } = useAuth();
+  const { me, version, authError, signOut } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const current = NAV_ITEMS.find(({ to }) => to !== "/" && (pathname === to || pathname.startsWith(to + "/")))
@@ -24,8 +24,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const actor = me ? formatActor(me.actor) : "";
 
   const handleSignOut = async () => {
-    await signOut();
-    navigate("/signin");
+    if (await signOut()) navigate("/signin");
   };
 
   const brand = (
@@ -53,7 +52,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside className="workspace-sidebar">
         {brand}
         <nav className="workspace-nav" aria-label="Main">
-          {NAV_ITEMS.map(({ key, to, label, icon }) => (
+          {NAV_ITEMS.filter(({ key }) => key !== "audit" || me.admin).map(({ key, to, label, icon }) => (
             <Link key={key} to={to} aria-current={current.key === key ? "page" : undefined}>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d={icon} />
@@ -75,7 +74,10 @@ export function Layout({ children }: { children: ReactNode }) {
           <span className="workspace-location">Workspace <span aria-hidden="true">/</span> <strong>{current.label}</strong></span>
           <button type="button" className="btn" onClick={handleSignOut}>Sign out</button>
         </header>
-        <main>{children}</main>
+        <main>
+          {authError && <p className="error" role="alert">{authError}</p>}
+          {children}
+        </main>
       </div>
     </div>
   );

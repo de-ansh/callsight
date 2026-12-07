@@ -3,6 +3,7 @@ import type {
   AccessOverview,
   AuditEntry,
   AuthConfig,
+  ApiKeyPurpose,
   AuthMe,
   CallDetail,
   CallStatus,
@@ -21,6 +22,7 @@ import type {
   ReviewUpdate,
   ReviewView,
   SearchResponse,
+  ScorecardSettings,
   TrackerConfig,
   TrendsResponse,
 } from "../types/api";
@@ -38,7 +40,11 @@ export const api = {
 
   me: () => apiFetch<AuthMe>("/auth/me"),
 
-  logout: () => fetch(apiUrl("/auth/logout"), { method: "POST", credentials: "include" }),
+  signInWithKey: (key: string) => apiFetch<void>("/auth/key", {
+    method: "POST", headers: { authorization: `Bearer ${key}` },
+  }),
+
+  logout: () => apiFetch<void>("/auth/logout", { method: "POST" }),
 
   listCalls: (params: { q?: string; status?: CallStatus | ""; limit?: number }) => {
     const search = new URLSearchParams({ limit: String(params.limit ?? 200) });
@@ -146,6 +152,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getScorecard: () => apiFetch<ScorecardSettings>("/v1/settings/scorecard"),
+
+  updateScorecard: (weights: Record<string, number> | null) =>
+    apiFetch<ScorecardSettings>("/v1/settings/scorecard", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ weights }),
+    }),
+
   getGeminiSettings: () => apiFetch<GeminiSettings>("/v1/settings/gemini"),
 
   updateGeminiSettings: (payload: { api_key?: string; model?: string }) =>
@@ -180,8 +195,8 @@ export const api = {
 
   accessOverview: () => apiFetch<AccessOverview>("/v1/access"),
 
-  createKey: (payload: { name: string; admin: boolean }) =>
-    apiFetch<{ id: string; name: string; admin: boolean; key: string }>("/v1/keys", {
+  createKey: (payload: { name: string; purpose: ApiKeyPurpose; expires_in_days: number }) =>
+    apiFetch<{ id: string; name: string; key: string; expires_at: string }>("/v1/keys", {
       method: "POST",
       headers: JSON_HEADERS,
       body: JSON.stringify(payload),

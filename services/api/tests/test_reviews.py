@@ -41,9 +41,10 @@ def test_review_lifecycle_and_organization_scope(client, org):
     assert client.patch(url, json={"assignee": "user:outsider@example.org"}).status_code == 422
     assert client.patch(url, json={"assignee": coach}).json()["assignee"] == coach
     assert client.get("/v1/reviews?view=mine").json()["calls"] == []
-    assert client.patch(url, json={"assignee": "key:pytest"}).json()["assignee"] == "key:pytest"
+    me = client.get("/auth/me").json()["subject"]
+    assert client.patch(url, json={"assignee": me}).json()["assignee"] == me
     state = client.patch(url, json={"due_on": "2027-01-12"}).json()
-    assert state["assignee"] == "key:pytest" and state["due_on"] == "2027-01-12"
+    assert state["assignee"] == me and state["due_on"] == "2027-01-12"
     mine = client.get("/v1/reviews?view=mine").json()["calls"]
     assert [(row["id"], row["medium_count"]) for row in mine] == [(call_id, 1)]
     assert client.patch(url, json={"due_on": "2027-02-30"}).status_code == 422

@@ -575,9 +575,11 @@ export function CallDetailPage() {
               {rerunBusy ? "Re-analyzing…" : "Re-run analysis"}
             </button>
           )}
-          <button className="btn danger" type="button" disabled={deleteBusy} onClick={handleDeleteCall}>
-            Delete call
-          </button>
+          {me?.admin && (
+            <button className="btn danger" type="button" disabled={deleteBusy} onClick={handleDeleteCall}>
+              Delete call
+            </button>
+          )}
         </span>
       </div>
 
@@ -730,9 +732,16 @@ export function CallDetailPage() {
                       <tbody>
                         {st.rubric.map((r) => (
                           <tr key={r.label}>
-                            <td>{r.label}</td>
+                            <td>
+                              {r.explanation && r.weight > 0 ? (
+                                <details>
+                                  <summary>{r.label}</summary>
+                                  <p className="help">{r.explanation}</p>
+                                </details>
+                              ) : r.label}
+                            </td>
                             <td className="meta mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                              {`${r.points} / ${r.weight}`}
+                              {r.weight ? `${r.points} / ${r.weight}` : "Disabled"}
                             </td>
                           </tr>
                         ))}
@@ -978,7 +987,7 @@ export function CallDetailPage() {
                         {segComments.length > 0 && (
                           <div className="comments">
                             {segComments.map((c) => {
-                              const canDelete = Boolean(me && (me.actor === c.author || me.admin));
+                              const canDelete = Boolean(me && (me.admin || (me.subject ?? me.actor) === c.author_subject));
                               return (
                                 <div key={c.id} className="comment">
                                   <div className="meta">
@@ -1243,7 +1252,7 @@ export function CallDetailPage() {
                   ) : (
                     call.comments.map((c) => {
                       const seg = call.segments.find((s) => s.id === c.segment_id);
-                      const canDelete = Boolean(me && (me.actor === c.author || me.admin));
+                      const canDelete = Boolean(me && (me.admin || (me.subject ?? me.actor) === c.author_subject));
                       return (
                         <div key={c.id} className="comment" style={{ marginTop: 0, marginBottom: 8 }}>
                           <div className="meta">

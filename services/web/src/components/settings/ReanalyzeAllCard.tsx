@@ -55,8 +55,8 @@ export function ReanalyzeAllCard() {
     <section className="panel">
       <h2>Re-analyze all calls</h2>
       <p className="help">
-        Apply the current competitor list, rules and model to every finished call, for example after changing
-        competitors. Runs in the background.
+        Apply the current competitor list, scorecard weights, rules, and model to every finished call.
+        Runs in the background.
       </p>
       <div style={{ marginTop: 12 }}>
         <button

@@ -173,7 +173,7 @@ export function CallsPage() {
         <h1>Calls</h1>
         {countLabel && <span className="count">{countLabel}</span>}
         <span className="spacer" />
-        {!effectiveMeaning && (
+        {!effectiveMeaning && me?.admin && (
           <button
             className="btn"
             type="button"

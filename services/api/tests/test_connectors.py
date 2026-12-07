@@ -15,7 +15,7 @@ from callsight.recordings import parse_range
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from callsight import worker  # noqa: E402
+from callsight import auth, store, worker  # noqa: E402
 from callsight.api import app  # noqa: E402
 from callsight.config import Settings  # noqa: E402
 
@@ -312,10 +312,19 @@ def test_webhook_recording_url_is_fetched_by_worker_and_playable(backends, monke
     assert anon.get(link).content == b"remote-audio"
     assert anon.get(link.replace("sig=", "sig=0")).status_code == 401
     assert anon.get(f"/v1/calls/{call_id}/recording").status_code == 401
-    assert anon.get(link.replace("by=key%3Apytest", "by=key%3Amallory")).status_code == 401  # forged listener
-    reads = [r["actor"] for r in client.get("/v1/audit").json()
+    assert anon.get(link.replace("by=api-key%3A", "by=session%3A")).status_code == 401
+    reads = [r for r in client.get("/v1/audit").json()
              if r["action"] == "recording.read" and r["target"] == str(call_id)]
-    assert "key:pytest (link)" in reads
+    assert any(r["actor"] == "key:pytest" and r["details"]["signed_link"] for r in reads)
+
+    # Revoking a separate key also revokes links it issued.
+    with store.connect(DB_URL) as conn:
+        key, key_id = auth.add_key(conn, org["id"], "listener", False, "test", purpose="read")
+    listener = TestClient(app, headers={"authorization": f"Bearer {key}"})
+    listener_link = listener.get(f"/v1/calls/{call_id}").json()["recording_link"]
+    assert anon.get(listener_link).status_code == 200
+    assert client.delete(f"/v1/keys/{key_id}").status_code == 204
+    assert anon.get(listener_link).status_code == 401
 
 
 @needs_backends

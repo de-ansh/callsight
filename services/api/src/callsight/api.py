@@ -17,7 +17,7 @@ from urllib3.exceptions import HTTPError as Urllib3Error
 
 from . import __version__, auth, sso
 from .config import Settings
-from .deps import require_admin, require_key  # re-exported for test overrides
+from .deps import require_admin, require_ingest, require_key  # re-exported for test overrides
 from .migrate import migrate
 from .providers.ollama_llm import ollama_embed  # re-exported for test overrides
 from .routers import analytics, calls, connectors, deals, health, imports, reviews, settings
@@ -63,9 +63,10 @@ class BodySizeLimit:
             try:
                 override = app.dependency_overrides.get(require_key)  # tests stub auth this way
                 if override is not None:
-                    override()
+                    require_ingest(override())
                 else:
-                    await anyio.to_thread.run_sync(require_key, Request(scope))
+                    principal = await anyio.to_thread.run_sync(require_key, Request(scope))
+                    require_ingest(principal)
             except HTTPException as exc:
                 response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
                 return await response(scope, receive, send)

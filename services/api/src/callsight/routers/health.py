@@ -20,6 +20,7 @@ def whoami(principal: Principal = Depends(require_key)) -> dict:
         "org_id": principal.org_id,
         "admin": principal.admin,
         "semantic_search": bool(Settings.from_env().embed_model),
+        **({"subject": principal.subject, "key_purpose": principal.purpose} if principal.key_id else {}),
     }
 
 

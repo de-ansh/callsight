@@ -17,7 +17,7 @@ from fastapi.responses import Response, StreamingResponse
 from .. import auth, followup, hubspot, recordings, retention, store, trackers
 from ..auth import Principal
 from ..config import Settings
-from ..deps import database_url, hubspot_token, require_key
+from ..deps import database_url, hubspot_token, require_admin, require_export, require_ingest, require_key, require_read, require_workspace
 from ..models import Transcript
 from ..recordings import AUDIO_TYPES
 from ..schemas import AnalyzeRequest, CallDeal, CommentIn, SpeakerUpdate
@@ -53,7 +53,7 @@ def _csv_cell(value) -> str:
 def analyze_call(request: AnalyzeRequest, http: Request) -> dict:
     """Analyze a transcript. With a database configured, an API key is required and the call is stored."""
     settings = Settings.from_env()
-    principal = require_key(http) if settings.database_url else None
+    principal = require_ingest(require_key(http)) if settings.database_url else None
     competitors = list(request.competitors)
     if principal is not None:
         with store.connect(settings.database_url) as conn:
@@ -80,7 +80,7 @@ def upload_call(
     rep_name: str = Form("", max_length=40),
     customer_name: str = Form("", max_length=40),
     rep_channel: Literal["left", "right"] = Form("left"),
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_ingest),
 ) -> dict:
     """Store a recording and queue it for transcription and analysis by the worker.
     For stereo recordings, `rep_name` / `customer_name` name the channels (the rep on `rep_channel`)."""
@@ -122,7 +122,7 @@ def upload_call(
 
 
 @router.put("/calls/{call_id}/deal")
-def set_call_deal(call_id: UUID, body: CallDeal, principal: Principal = Depends(require_key)) -> dict:
+def set_call_deal(call_id: UUID, body: CallDeal, principal: Principal = Depends(require_workspace)) -> dict:
     """Link a call to a deal. For a HubSpot deal, the call's summary is logged as a note on it; if that
     fails the link still stands and `crm_note` says why."""
     settings = Settings.from_env()
@@ -176,9 +176,18 @@ def get_recording(
         )
         if not valid:
             raise HTTPException(status_code=401, detail="Invalid or expired recording link")
-        principal = Principal(org, f"{by} (link)")
+        with store.connect(database_url(settings)) as conn:
+            credential, _, identifier = by.partition(":")
+            try:
+                subject_id = UUID(identifier)
+            except ValueError:
+                raise HTTPException(status_code=401, detail="Invalid recording link") from None
+            principal = auth.principal_for_key_id(conn, org, subject_id) if credential == "api-key" else None
+        if principal is None or principal.org_id != org:
+            raise HTTPException(status_code=401, detail="Recording access has expired or been revoked")
+        require_read(principal)
     else:
-        principal = require_key(request)
+        principal = require_read(require_key(request))
     with store.connect(database_url(settings)) as conn:
         key = store.recording_key(conn, principal.org_id, call_id)
     if not key or not settings.s3_endpoint:
@@ -191,7 +200,7 @@ def get_recording(
     start, end = span or (0, total - 1)
     if start == 0:  # players fetch many ranges while seeking; log the first one only
         with store.connect(settings.database_url) as conn:
-            store.audit(conn, principal.org_id, principal.actor, "recording.read", str(call_id))
+            store.audit(conn, principal.org_id, principal.actor, "recording.read", str(call_id), {"signed_link": sig is not None})
     obj = recordings.open_stream(settings, key, offset=start, length=end - start + 1)
 
     def chunks():
@@ -201,7 +210,7 @@ def get_recording(
             obj.close()
             obj.release_conn()
 
-    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1)}
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1), "Cache-Control": "private, no-store"}
     if span:
         headers["Content-Range"] = f"bytes {start}-{end}/{total}"
     media = AUDIO_TYPES.get(PurePath(key).suffix, "application/octet-stream")
@@ -214,7 +223,7 @@ def list_calls(
     offset: int = Query(0, ge=0),
     q: str | None = Query(None, max_length=200, description="Match the call name or anything said in it"),
     status: Literal["queued", "processing", "done", "failed"] | None = None,
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_read),
 ) -> list[dict]:
     """List calls for the caller's organization."""
     with store.connect(database_url(Settings.from_env())) as conn:
@@ -222,7 +231,7 @@ def list_calls(
 
 
 @router.get("/calls/{call_id}")
-def get_call(call_id: UUID, principal: Principal = Depends(require_key)) -> dict:
+def get_call(call_id: UUID, principal: Principal = Depends(require_read)) -> dict:
     """Return full call details, transcript segments, insights, trackers, and comments."""
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:
@@ -231,16 +240,19 @@ def get_call(call_id: UUID, principal: Principal = Depends(require_key)) -> dict
             raise HTTPException(status_code=404, detail="Call not found")
         call["trackers"] = trackers.matches(store.org_trackers(conn, principal.org_id), call["segments"])
         store.audit(conn, principal.org_id, principal.actor, "call.read", str(call_id))
-    call["recording_link"] = (
-        auth.sign_recording(call_id, principal.org_id, principal.actor, settings.secret_key)
-        if call["has_recording"]
-        else None
-    )
+    call["recording_link"] = None
+    if call["has_recording"]:
+        if principal.session_id:
+            call["recording_link"] = f"/v1/calls/{call_id}/recording"
+        elif principal.key_id:
+            call["recording_link"] = auth.sign_recording(
+                call_id, principal.org_id, principal.subject, settings.secret_key,
+            )
     return call
 
 
 @router.get("/calls/{call_id}/follow-up")
-def follow_up(call_id: UUID, principal: Principal = Depends(require_key)) -> dict:
+def follow_up(call_id: UUID, principal: Principal = Depends(require_workspace)) -> dict:
     """A follow-up email draft for the rep: written by the LLM when configured, else from the insights."""
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:
@@ -253,20 +265,24 @@ def follow_up(call_id: UUID, principal: Principal = Depends(require_key)) -> dic
 
 
 @router.post("/calls/{call_id}/comments", status_code=201)
-def add_comment(call_id: UUID, body: CommentIn, principal: Principal = Depends(require_key)) -> dict:
+def add_comment(call_id: UUID, body: CommentIn, principal: Principal = Depends(require_workspace)) -> dict:
     """Comment on one line of a call, e.g. coaching from a manager."""
     with store.connect(database_url(Settings.from_env())) as conn:
-        comment = store.add_comment(conn, principal.org_id, call_id, body.segment_id, principal.actor, body.body)
+        comment = store.add_comment(
+            conn, principal.org_id, call_id, body.segment_id, principal.actor, principal.subject, body.body,
+        )
     if comment is None:
         raise HTTPException(status_code=404, detail="Call or line not found")
     return comment
 
 
 @router.delete("/calls/{call_id}/comments/{comment_id}", status_code=204)
-def delete_comment(call_id: UUID, comment_id: UUID, principal: Principal = Depends(require_key)) -> None:
+def delete_comment(call_id: UUID, comment_id: UUID, principal: Principal = Depends(require_workspace)) -> None:
     """Delete a comment: your own, or anyone's if you are an admin."""
     with store.connect(database_url(Settings.from_env())) as conn:
-        done = store.delete_comment(conn, principal.org_id, call_id, comment_id, principal.actor, principal.admin)
+        done = store.delete_comment(
+            conn, principal.org_id, call_id, comment_id, principal.actor, principal.subject, principal.admin,
+        )
     if done is None:
         raise HTTPException(status_code=404, detail="Comment not found")
     if not done:
@@ -274,7 +290,7 @@ def delete_comment(call_id: UUID, comment_id: UUID, principal: Principal = Depen
 
 
 @router.delete("/calls/{call_id}", status_code=204)
-def delete_call(call_id: UUID, principal: Principal = Depends(require_key)) -> None:
+def delete_call(call_id: UUID, principal: Principal = Depends(require_admin)) -> None:
     """Delete a call, its transcript, insights and recording. The audit log keeps a record that it happened."""
     if not retention.delete_call(Settings.from_env(), principal.org_id, call_id, principal.actor):
         raise HTTPException(status_code=404, detail="Call not found")
@@ -343,7 +359,7 @@ def _drain_reanalysis(org_id: UUID) -> None:
 
 
 @router.post("/reanalysis", status_code=202)
-def reanalyze_all(background: BackgroundTasks, principal: Principal = Depends(require_key)) -> dict:
+def reanalyze_all(background: BackgroundTasks, principal: Principal = Depends(require_admin)) -> dict:
     """Re-analyze every finished call with the current settings, in the background. Poll GET for progress."""
     with store.connect(database_url(Settings.from_env())) as conn:
         marked = store.request_reanalysis(conn, principal.org_id)
@@ -353,7 +369,7 @@ def reanalyze_all(background: BackgroundTasks, principal: Principal = Depends(re
 
 
 @router.get("/reanalysis")
-def reanalysis_progress(principal: Principal = Depends(require_key)) -> dict:
+def reanalysis_progress(principal: Principal = Depends(require_admin)) -> dict:
     """Return how many calls are still waiting for bulk re-analysis."""
     with store.connect(database_url(Settings.from_env())) as conn:
         return {"pending": store.pending_reanalysis(conn, principal.org_id)}
@@ -364,7 +380,7 @@ def export_calls(
     q: str | None = Query(None, max_length=200),
     status: Literal["queued", "processing", "done", "failed"] | None = None,
     days: int | None = Query(None, ge=1, le=3650),
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_export),
 ):
     """Calls and their insights as CSV, one row per insight; same filters as the call list."""
     with store.connect(database_url(Settings.from_env())) as conn:
@@ -410,12 +426,12 @@ def export_calls(
 
 
 @router.post("/calls/{call_id}/reanalyze")
-def reanalyze_call(call_id: UUID, principal: Principal = Depends(require_key)) -> dict:
+def reanalyze_call(call_id: UUID, principal: Principal = Depends(require_workspace)) -> dict:
     """Re-run analysis with the current settings (competitor lists, rules, LLM). Returns the updated call."""
     return _reanalyze(call_id, principal)
 
 
 @router.put("/calls/{call_id}/speakers")
-def update_speakers(call_id: UUID, body: SpeakerUpdate, principal: Principal = Depends(require_key)) -> dict:
+def update_speakers(call_id: UUID, body: SpeakerUpdate, principal: Principal = Depends(require_workspace)) -> dict:
     """Rename speakers and/or say who the rep is, then re-analyze. Returns the updated call."""
     return _reanalyze(call_id, principal, body)
