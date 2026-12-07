@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { AuthError, getApiKey, setApiKey } from "../api/client";
+import { AuthError, clearLegacyKey } from "../api/client";
 import { api } from "../api/endpoints";
 import type { AuthMe } from "../types/api";
 
@@ -9,7 +9,7 @@ interface AuthContextValue {
   loading: boolean;
   authError: string | null;
   signInWithKey: (key: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<boolean>;
   handleAuthError: (err: unknown) => boolean;
   clearAuthError: () => void;
   refreshMe: () => Promise<void>;
@@ -32,8 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       setMe(null);
       if (err instanceof AuthError) {
-        if (getApiKey()) setAuthError(err.message);
-        else setAuthError(null);
+        setAuthError(null);
       } else {
         setAuthError(err instanceof Error ? err.message : "Unable to verify session");
       }
@@ -43,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    clearLegacyKey();
     void refreshMe();
     api
       .health()
@@ -52,21 +52,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithKey = useCallback(
     async (key: string) => {
-      setApiKey(key.trim());
-      await refreshMe();
+      try {
+        await api.signInWithKey(key.trim());
+        await refreshMe();
+      } catch (err) {
+        setAuthError(err instanceof AuthError ? "Invalid, expired, or revoked API key." :
+          err instanceof Error ? err.message : "Could not sign in.");
+      }
     },
     [refreshMe],
   );
 
   const signOut = useCallback(async () => {
-    setApiKey("");
-    setMe(null);
-    setAuthError(null);
     try {
       await api.logout();
-    } catch {
-      // Ignore network errors on sign-out
+    } catch (err) {
+      if (!(err instanceof AuthError)) {
+        setAuthError("Could not sign out. Please try again.");
+        return false;
+      }
     }
+    clearLegacyKey();
+    setMe(null);
+    setAuthError(null);
+    return true;
   }, []);
 
   const handleAuthError = useCallback((err: unknown): boolean => {

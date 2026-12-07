@@ -71,4 +71,4 @@ def analyze_transcript(
         settings.analyzers or (DEFAULT_LLM_ANALYZERS if llm else DEFAULT_ANALYZERS),
         competitors=competitors, rep_names=(rep_speaker,) if rep_speaker else settings.rep_names, llm=llm,
     )
-    return analyze(transcript, analyzers, llm)
+    return analyze(transcript, analyzers, llm, scorecard_weights=settings.scorecard_weights)

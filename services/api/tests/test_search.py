@@ -40,9 +40,9 @@ def searching(monkeypatch):
     monkeypatch.setattr(api, "ollama_embed", fake_embed)
     monkeypatch.setattr(worker, "ollama_embed", fake_embed)
 
-    def new_org():
+    def new_org(admin=False):
         with store.connect(DB_URL) as conn:
-            key = auth.create_key(conn, f"pytest-search-{uuid.uuid4().hex[:8]}", "pytest")
+            key = auth.create_key(conn, f"pytest-search-{uuid.uuid4().hex[:8]}", "pytest", admin=admin)
         return TestClient(api.app, headers={"authorization": f"Bearer {key}"})
 
     def index_all():
@@ -83,7 +83,7 @@ def test_reanalysis_and_delete_drop_stale_vectors(searching):
     from callsight import store
 
     new_org, index_all = searching
-    c = new_org()
+    c = new_org(admin=True)
     call_id = c.post("/v1/analyze", json={"call_id": "redo", "transcript": TRANSCRIPT}).json()["id"]
     index_all()
     c.post(f"/v1/calls/{call_id}/reanalyze")  # rewrites the segments, so their vectors go too

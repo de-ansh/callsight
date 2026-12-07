@@ -43,3 +43,64 @@ def test_rubric_penalises_monologue_talk_share_and_no_next_step():
 def test_empty_call_and_unknown_rep():
     assert scorecard(Transcript("t", []), "Alex", []) == {}
     assert scorecard(parse(GOOD), "Nobody", [])["rep"] == "Alex"  # falls back to the first speaker
+
+
+def test_workspace_scorecard_changes_future_scores_and_explicit_reanalysis(client, monkeypatch):
+    import os
+    from uuid import uuid4
+
+    from fastapi.testclient import TestClient
+
+    from callsight import auth, store
+    from callsight.api import app
+    from callsight.scorecard import DEFAULT_WEIGHTS
+
+    monkeypatch.setenv("CALLSIGHT_LLM_PROVIDER", "none")
+    name = f"scorecards-{uuid4().hex}"
+    with store.connect(os.environ["CALLSIGHT_TEST_DATABASE_URL"]) as conn:
+        admin_key = auth.create_key(conn, name, "manager", admin=True)
+        member_key = auth.create_key(conn, name, "rep")
+    admin = TestClient(app, headers={"authorization": f"Bearer {admin_key}"})
+    member = TestClient(app, headers={"authorization": f"Bearer {member_key}"})
+    url = "/v1/settings/scorecard"
+
+    def weights(response):
+        assert response.status_code == 200
+        return {item["key"]: item["weight"] for item in response.json()["criteria"]}
+
+    def analyze():
+        response = member.post("/v1/analyze", json={"transcript": GOOD})
+        assert response.status_code == 200
+        return response.json()
+
+    def rubric(call):
+        return {item["key"]: item["weight"] for item in call["stats"]["rubric"]}
+
+    assert weights(member.get(url)) == DEFAULT_WEIGHTS
+    old = analyze()
+    assert rubric(old) == DEFAULT_WEIGHTS
+
+    custom = {key: 100 if key == "next_step" else 0 for key in DEFAULT_WEIGHTS}
+    assert member.put(url, json={"weights": custom}).status_code == 403
+    assert admin.put(url, json={"weights": {**custom, "next_step": 99}}).status_code == 422
+    assert admin.put(url, json={"weights": {**custom, "next_step": "100"}}).status_code == 422
+    assert admin.put(url, json={"weights": {"next_step": 100}}).status_code == 422
+    assert weights(admin.put(url, json={"weights": custom})) == custom
+    assert weights(member.get(url)) == custom
+    assert weights(client.get(url)) == DEFAULT_WEIGHTS
+    assert rubric(member.get(f"/v1/calls/{old['id']}").json()) == DEFAULT_WEIGHTS
+
+    new = analyze()
+    assert rubric(new) == custom
+    next_step = next(item for item in new["stats"]["rubric"] if item["key"] == "next_step")
+    assert next_step["points"] == new["stats"]["score"] == 100
+    assert next_step["explanation"] == "An agreed next step was found."
+
+    rescored = member.post(f"/v1/calls/{old['id']}/reanalyze")
+    assert rescored.status_code == 200
+    assert rubric(rescored.json()) == custom
+
+    assert weights(admin.put(url, json={"weights": None})) == DEFAULT_WEIGHTS
+    assert weights(member.get(url)) == DEFAULT_WEIGHTS
+    assert rubric(analyze()) == DEFAULT_WEIGHTS
+    assert rubric(member.get(f"/v1/calls/{new['id']}").json()) == custom

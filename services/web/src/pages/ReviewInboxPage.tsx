@@ -172,7 +172,7 @@ export function ReviewInboxPage() {
             <ReviewCard
               key={JSON.stringify([call.id, call.assignee, call.due_on, call.reviewed_at])}
               call={call}
-              actor={me?.actor ?? ""}
+              actor={me?.subject ?? me?.actor ?? ""}
               assignees={result.assignees}
               onSaved={(message) => {
                 setNotice(message);

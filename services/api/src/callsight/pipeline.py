@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .interfaces import LLM, Analyzer
 from .models import CallReport, Insight, Transcript, format_timestamp
@@ -102,6 +102,8 @@ def analyze(
     transcript: Transcript,
     analyzers: Sequence[Analyzer],
     llm: LLM | None = None,
+    *,
+    scorecard_weights: Mapping[str, int] | None = None,
 ) -> CallReport:
     insights: list[Insight] = []
     for analyzer in analyzers:
@@ -124,5 +126,5 @@ def analyze(
         talk_share=transcript.talk_share(),
         summary=summary,
         insights=insights,
-        stats=scorecard(transcript, rep, insights),
+        stats=scorecard(transcript, rep, insights, weights=scorecard_weights),
     )

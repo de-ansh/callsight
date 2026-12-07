@@ -13,7 +13,7 @@ from .. import auth, hubspot, meet, remote, store
 from ..auth import Principal
 from ..config import Settings
 from ..connectors import Unauthorized
-from ..deps import database_url, hubspot_token, require_admin, require_key
+from ..deps import database_url, hubspot_token, require_admin, require_workspace
 from ..registry import available, create, load_builtins
 from ..schemas import ConnectorSecret
 from ..service import analyze_text_with_transcript
@@ -72,7 +72,7 @@ async def connector_webhook(org_id: UUID, name: str, request: Request) -> dict:
 
 
 @router.get("/connectors")
-def connectors_status(principal: Principal = Depends(require_key)) -> dict:
+def connectors_status(principal: Principal = Depends(require_workspace)) -> dict:
     """Configuration status for Zoom, Google Meet, and HubSpot."""
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:
@@ -137,7 +137,7 @@ def sync_hubspot(principal: Principal = Depends(require_admin)) -> dict:
 
 
 @router.post("/connectors/google/connect")
-def google_connect(principal: Principal = Depends(require_key)) -> dict:
+def google_connect(principal: Principal = Depends(require_workspace)) -> dict:
     """Where to send the browser to connect the caller's Google account (the UI navigates there)."""
     settings = Settings.from_env()
     if not meet.configured(settings):
@@ -161,7 +161,7 @@ def google_callback(state: str = "", code: str = "", error: str = "") -> Redirec
 
 
 @router.delete("/connectors/google/{connection_id}", status_code=204)
-def google_disconnect(connection_id: UUID, principal: Principal = Depends(require_key)) -> Response:
+def google_disconnect(connection_id: UUID, principal: Principal = Depends(require_workspace)) -> Response:
     """Disconnect a Google Meet account and revoke its refresh token."""
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:

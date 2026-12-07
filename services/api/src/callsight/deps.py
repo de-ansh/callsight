@@ -42,6 +42,30 @@ def require_key(request: Request) -> Principal:
     return principal
 
 
+def require_workspace(principal: Principal = Depends(require_key)) -> Principal:
+    if principal.purpose != "workspace":
+        raise HTTPException(status_code=403, detail="This API key has a limited purpose")
+    return principal
+
+
+def require_ingest(principal: Principal = Depends(require_key)) -> Principal:
+    if principal.purpose not in ("workspace", "import"):
+        raise HTTPException(status_code=403, detail="This API key cannot import calls")
+    return principal
+
+
+def require_read(principal: Principal = Depends(require_key)) -> Principal:
+    if principal.purpose not in ("workspace", "read"):
+        raise HTTPException(status_code=403, detail="This API key cannot read calls")
+    return principal
+
+
+def require_export(principal: Principal = Depends(require_key)) -> Principal:
+    if not (principal.admin or principal.purpose == "export"):
+        raise HTTPException(status_code=403, detail="Export requires an administrator or an export API key")
+    return principal
+
+
 def require_admin(principal: Principal = Depends(require_key)) -> Principal:
     """Like require_key, but 403 unless the key or signed-in person is an admin of the organization."""
     if not principal.admin:
