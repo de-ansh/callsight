@@ -10,7 +10,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-describe("Callsight React UI", () => {
+describe("ReplayCue React UI", () => {
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = "#/";
@@ -52,12 +52,14 @@ describe("Callsight React UI", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Sign in to Callsight" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
     const input = screen.getByLabelText("API key");
     await userEvent.type(input, "cs_test_secret");
     await userEvent.click(screen.getByRole("button", { name: "Continue with key" }));
 
     expect(await screen.findByRole("heading", { name: "Calls" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/overview");
     expect(await screen.findByText("acme-intro")).toBeInTheDocument();
     expect(screen.getByText("1 high")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalled();

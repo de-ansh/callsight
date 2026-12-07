@@ -122,7 +122,11 @@ a.btn:hover {
   text-decoration: none;
 }
 
-.brand-mark,
+.brand-mark {
+  display: block;
+  flex: 0 0 auto;
+}
+
 .workspace-avatar {
   display: grid;
   place-items: center;
@@ -1620,13 +1624,7 @@ button.link {
   width: 44px;
   height: 44px;
   margin: 0 auto 14px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--raised);
-  border: 1px solid var(--line-strong);
-  color: var(--accent-light);
+  display: block;
 }
 
 .divider-text {

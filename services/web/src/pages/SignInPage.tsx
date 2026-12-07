@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiUrl } from "../api/client";
 import { api } from "../api/endpoints";
-import { WaveformIcon } from "../components/Icons";
+import replayCueMark from "../assets/replaycue-mark.svg?no-inline";
 import { useAuth } from "../context/AuthContext";
 import type { AuthConfig } from "../types/api";
 
@@ -54,10 +54,8 @@ export function SignInPage() {
   return (
     <div className="signin-wrap">
       <section className="panel signin-card">
-        <div className="signin-emblem">
-          <WaveformIcon size={22} />
-        </div>
-        <h1 style={{ textAlign: "center", fontSize: 21, marginBottom: 14 }}>Sign in to Callsight</h1>
+        <img className="signin-emblem" src={replayCueMark} alt="" width="44" height="44" />
+        <h1 style={{ textAlign: "center", fontSize: 21, marginBottom: 14 }}>Sign in to ReplayCue</h1>
         {reason && (
           <p className="error" style={{ textAlign: "center" }}>
             {reason}
