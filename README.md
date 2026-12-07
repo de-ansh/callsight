@@ -1,4 +1,4 @@
-# Callsight
+# ReplayCue
 
 Self-hostable, open-source conversation intelligence for sales and customer calls.
 Feed it a call, get back a summary and flagged risks (pricing objections, competitor
@@ -12,12 +12,12 @@ transcript lines that support it.
 > been measured on synthetic calls so far. Run it behind a reverse proxy for TLS and rate
 > limiting. See the [roadmap](docs/roadmap.md).
 
-![A call in Callsight: summary, talk share, a flagged pricing concern linked to the transcript line it came from](docs/images/call.png)
+![ReplayCue review workspace: a fictional pricing objection linked to the buyer’s words at 07:42](docs/images/replaycue-call.png)
 
 ## Why
 
 Conversation-intelligence tools are sold per seat and keep your recordings on someone
-else's servers. The software around the models is the replaceable part. Callsight aims
+else's servers. The software around the models is the replaceable part. ReplayCue aims
 to be a self-hosted alternative where you choose the models and keep the data. Today that means
 local models through Ollama; nothing leaves your servers.
 
@@ -114,7 +114,7 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
 
 - **Single sign-on (OpenID Connect).** People sign in to the web UI with their company account
   from any OIDC provider (Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak, Authentik):
-  1. Register callsight with the provider. Redirect URI: `<CALLSIGHT_PUBLIC_URL>/auth/callback`;
+  1. Register ReplayCue with the provider. Redirect URI: `<CALLSIGHT_PUBLIC_URL>/auth/callback`;
      scopes: `openid email profile`.
   2. Set `CALLSIGHT_OIDC_ISSUER`, `CALLSIGHT_OIDC_CLIENT_ID`, `CALLSIGHT_OIDC_CLIENT_SECRET`,
      `CALLSIGHT_PUBLIC_URL` and `CALLSIGHT_SECRET_KEY`.
@@ -126,7 +126,7 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
   Add `<CALLSIGHT_PUBLIC_URL>/auth/callback` as a second redirect URI on that client.
 
   Only **verified** emails at an allowed domain get in. Some providers don't send
-  `email_verified` by default (check Microsoft Entra ID's optional claims); callsight refuses
+  `email_verified` by default (check Microsoft Entra ID's optional claims); ReplayCue refuses
   those sign-ins until it is sent. Browser sessions last 8 hours in a server-revocable,
   HttpOnly, SameSite=Lax cookie
   (Secure when `CALLSIGHT_PUBLIC_URL` is https, which it must be in production).

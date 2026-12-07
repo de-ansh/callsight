@@ -84,7 +84,7 @@ class BodySizeLimit:
         await self.app(scope, counting_receive, send)
 
 
-app = FastAPI(title="Callsight", version=__version__, lifespan=lifespan)
+app = FastAPI(title="ReplayCue", version=__version__, lifespan=lifespan)
 _startup_settings = Settings.from_env()
 
 if _startup_settings.cors_origins:
