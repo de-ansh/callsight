@@ -7,6 +7,7 @@ import { CallDetailPage } from "./pages/CallDetailPage";
 import { CallsPage } from "./pages/CallsPage";
 import { DealDetailPage } from "./pages/DealDetailPage";
 import { DealsPage } from "./pages/DealsPage";
+import { OverviewPage } from "./pages/OverviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignInPage } from "./pages/SignInPage";
 import { TrendsPage } from "./pages/TrendsPage";
@@ -31,6 +32,7 @@ export function AppRoutes() {
             </RequireAuth>
           }
         />
+        <Route path="/overview" element={<RequireAuth><OverviewPage /></RequireAuth>} />
         <Route
           path="/calls/:id"
           element={

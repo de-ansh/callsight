@@ -59,6 +59,43 @@ describe("Callsight React UI", () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
+  it("shows overview metrics, links to flagged calls, and opens the add call form", async () => {
+    window.location.hash = "#/overview";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (url === "/auth/me") {
+        return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: true, semantic_search: false });
+      }
+      if (url === "/v1/trends?days=30") {
+        return jsonResponse({
+          totals: { calls: 1, avg_score: 82, calls_without_next_step: 1, calls_with_high: 1 },
+          weekly: [{ week: "2026-11-30", calls: 1, calls_with_high: 1 }],
+          needs_attention: [{ id: "c1", external_id: "Acme renewal", high_count: 1, medium_count: 0 }],
+        });
+      }
+      if (url === "/v1/calls?limit=6" || url === "/v1/calls?limit=200") {
+        return jsonResponse([{
+          id: "c1", external_id: "Acme renewal", source: "text", status: "done", score: 82,
+          created_at: "2026-12-01T10:00:00Z", high_count: 1, medium_count: 0, insight_count: 1,
+        }]);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(<App />);
+
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(attention).getByRole("link", { name: "Acme renewal" })).toHaveAttribute("href", "#/calls/c1");
+    expect(within(screen.getByRole("region", { name: "Recent calls table" })).getByText("82")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+
+    await userEvent.click(screen.getByRole("link", { name: "+ Add a call" }));
+    expect(await screen.findByRole("tab", { name: "Paste a transcript" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("tab", { name: "Paste a transcript" })).not.toBeInTheDocument();
+  });
+
   it("renders call detail, highlights evidence on click, and confirms delete via native dialog", async () => {
     localStorage.setItem("callsight.apiKey", "cs_test");
     window.location.hash = "#/calls/call-123";
@@ -124,12 +161,25 @@ describe("Callsight React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "pricing-review" })).toBeInTheDocument();
     expect(screen.getByText("Call score 82/100")).toBeInTheDocument();
+    expect(screen.getByLabelText("Speaker timeline")).toBeInTheDocument();
+
+    const transcriptSearch = screen.getByLabelText("Search within transcript");
+    await userEvent.type(transcriptSearch, "expensive");
+    expect(document.getElementById("seg-0")).toBeNull();
+    expect(document.getElementById("seg-1")).toBeInTheDocument();
+    await userEvent.clear(transcriptSearch);
+    expect(document.getElementById("seg-0")).toBeInTheDocument();
 
     const evidenceBtn = screen.getByRole("button", { name: "Jump to 00:12, Priya" });
     await userEvent.click(evidenceBtn);
     await waitFor(() => {
       expect(document.getElementById("seg-1")).toHaveClass("hit");
     });
+
+    await userEvent.click(screen.getByRole("button", { name: "Comments" }));
+    expect(screen.getByLabelText("Add coaching note")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Highlights" }));
+    expect(screen.getByRole("button", { name: "Jump to 00:12, Priya" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Delete call" }));
     const dialog = screen.getByRole("dialog");

@@ -1,19 +1,38 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { apiUrl } from "../api/client";
 import { api } from "../api/endpoints";
 import { Chip } from "../components/Chip";
 import { ConfirmDialog, type ConfirmState } from "../components/ConfirmDialog";
+import {
+  BackIcon,
+  ExpandIcon,
+  PauseIcon,
+  PlayIcon,
+  SearchIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  SparklesIcon,
+} from "../components/Icons";
 import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
 import type { CallDetail, DealSummary, InsightItem, Severity } from "../types/api";
-import { formatActor, fmtDate, fmtTime, shortId } from "../utils/format";
+import { formatActor, fmtDate, fmtTime, money, shortId } from "../utils/format";
 
 const GROUPS: Array<[string, Severity[]]> = [
   ["Needs attention", ["high"]],
   ["Watch", ["medium"]],
   ["Notes", ["low", "info"]],
 ];
+
+const SPEEDS = [1, 1.25, 1.5, 2];
+
+function initials(name: string): string {
+  const parts = name.trim().split(/[\s_-]+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export function CallDetailPage() {
   const { id } = useParams();
@@ -30,10 +49,25 @@ export function CallDetailPage() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
 
+  // Stitch workspace view toggles & search
+  const [stageTab, setStageTab] = useState<"transcript" | "summary">("transcript");
+  const [rightTab, setRightTab] = useState<"highlights" | "comments">("highlights");
+  const [expanded, setExpanded] = useState(false);
+  const [transcriptQuery, setTranscriptQuery] = useState("");
+  const [showManageSpeakers, setShowManageSpeakers] = useState(false);
+  const [showFollowUp, setShowFollowUp] = useState(false);
+
+  // Audio player UI state
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [mediaDuration, setMediaDuration] = useState<number | null>(null);
+  const [speedIdx, setSpeedIdx] = useState(0);
+
   // Selection & comments
   const [sel, setSel] = useState<{ from: number; to: number } | null>(null);
   const [hitSegId, setHitSegId] = useState<number | null>(null);
   const [noteBody, setNoteBody] = useState("");
+  const [railNoteBody, setRailNoteBody] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
   const [selMsg, setSelMsg] = useState<{ text: string; isError: boolean }>({ text: "", isError: false });
   const [fallbackClipUrl, setFallbackClipUrl] = useState<string | null>(null);
@@ -100,6 +134,10 @@ export function CallDetailPage() {
     setFuMsg({ text: "", isError: false });
     setDealMsg({ text: "", isError: false });
     setSpkMsg({ text: "", isError: false });
+    setTranscriptQuery("");
+    setPlaying(false);
+    setCurrentTime(0);
+    setMediaDuration(null);
     void loadCall();
     return () => {
       if (pollRef.current !== null) {
@@ -120,6 +158,8 @@ export function CallDetailPage() {
 
   const jump = useCallback((segId: number, startSeconds: number, play = true) => {
     setHitSegId(segId);
+    setStageTab("transcript");
+    setCurrentTime(startSeconds);
     const node = segRefs.current.get(segId);
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -127,8 +167,11 @@ export function CallDetailPage() {
     const audio = audioRef.current;
     if (audio) {
       audio.currentTime = startSeconds;
-      if (play) {
-        void audio.play().catch(() => {});
+      if (play && typeof audio.play === "function") {
+        const res = audio.play();
+        if (res && typeof res.catch === "function") {
+          void res.catch(() => {});
+        }
       }
     }
   }, []);
@@ -176,10 +219,67 @@ export function CallDetailPage() {
     setFallbackClipUrl(null);
   };
 
+  // Precompute per-segment topic tags from insights + trackers
+  const { segTags, scrubberPins } = useMemo(() => {
+    const tags = new Map<number, Array<{ label: string; severity: Severity }>>();
+    const pins: Array<{ segment_id: number; start_s: number; label: string }> = [];
+    const seenPinSeg = new Set<number>();
+
+    if (!call) return { segTags: tags, scrubberPins: pins };
+
+    const addTag = (segId: number, label: string, severity: Severity) => {
+      const list = tags.get(segId) || [];
+      if (!list.some((x) => x.label === label) && list.length < 3) {
+        list.push({ label, severity });
+        tags.set(segId, list);
+      }
+    };
+
+    for (const ins of call.insights) {
+      const shortTitle = ins.kind ? ins.kind.replace(/_/g, " ") : ins.title.split(":")[0];
+      for (const ev of ins.evidence) {
+        addTag(ev.segment_id, shortTitle, ins.severity);
+        if (!seenPinSeg.has(ev.segment_id)) {
+          seenPinSeg.add(ev.segment_id);
+          pins.push({ segment_id: ev.segment_id, start_s: ev.start_s, label: ins.title });
+        }
+      }
+    }
+    for (const tr of call.trackers) {
+      for (const hit of tr.hits) {
+        addTag(hit.segment_id, tr.name, "info");
+        if (!seenPinSeg.has(hit.segment_id)) {
+          seenPinSeg.add(hit.segment_id);
+          pins.push({ segment_id: hit.segment_id, start_s: hit.start_s, label: tr.name });
+        }
+      }
+    }
+    return { segTags: tags, scrubberPins: pins };
+  }, [call]);
+
+  const totalDur = useMemo(() => {
+    if (mediaDuration && mediaDuration > 0) return mediaDuration;
+    if (call?.duration_s && call.duration_s > 0) return call.duration_s;
+    const segs = call?.segments || [];
+    const lastSeg = segs[segs.length - 1];
+    return Math.max(1, (lastSeg?.start_s ?? 0) + 15);
+  }, [call, mediaDuration]);
+
+  const filteredSegments = useMemo(() => {
+    const segs = call?.segments || [];
+    const q = transcriptQuery.trim().toLowerCase();
+    if (!q) return segs;
+    return segs.filter(
+      (s) => s.text.toLowerCase().includes(q) || s.speaker.toLowerCase().includes(q),
+    );
+  }, [call, transcriptQuery]);
+
   if (error) {
     return (
       <>
-        <Link to="/">← All calls</Link>
+        <Link to="/" className="btn ghost">
+          <BackIcon /> All calls
+        </Link>
         <p className="error">{error}</p>
       </>
     );
@@ -190,6 +290,15 @@ export function CallDetailPage() {
   const spkIndex = (name: string) => Math.max(0, speakers.indexOf(name)) % 2;
   const spkVar = (name: string) => (spkIndex(name) === 0 ? "var(--spk-a)" : "var(--spk-b)");
   const shareEntries = Object.entries(call.talk_share || {});
+
+  const st = call.stats;
+  const repName = st?.rep || call.rep_speaker || speakers[0] || "Rep";
+  const repSharePct =
+    call.talk_share && call.talk_share[repName] != null
+      ? Math.round(call.talk_share[repName] * 100)
+      : null;
+
+  const linkedDeal = deals.find((d) => d.id === selectedDealId) || null;
 
   const handleRerun = async () => {
     setRerunBusy(true);
@@ -227,13 +336,13 @@ export function CallDetailPage() {
     });
   };
 
-  const handleAddComment = async () => {
-    if (!sel || !noteBody.trim()) return;
+  const submitComment = async (segmentId: number, body: string, clearFn: () => void) => {
+    if (!body.trim()) return;
     setCommentBusy(true);
     try {
-      const c = await api.addComment(call.id, sel.from, noteBody);
+      const c = await api.addComment(call.id, segmentId, body);
       setCall((prev) => (prev ? { ...prev, comments: [...prev.comments, c] } : prev));
-      setNoteBody("");
+      clearFn();
       setSelMsg({ text: "Comment added.", isError: false });
     } catch (err) {
       if (!handleAuthError(err)) {
@@ -242,6 +351,18 @@ export function CallDetailPage() {
     } finally {
       setCommentBusy(false);
     }
+  };
+
+  const handleAddComment = () => {
+    if (!sel) return;
+    void submitComment(sel.from, noteBody, () => setNoteBody(""));
+  };
+
+  const handleRailCommentSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const targetSegId = sel?.from ?? hitSegId ?? call.segments[0]?.id;
+    if (targetSegId === undefined) return;
+    void submitComment(targetSegId, railNoteBody, () => setRailNoteBody(""));
   };
 
   const handleDeleteComment = (commentId: string) => {
@@ -308,6 +429,7 @@ export function CallDetailPage() {
   };
 
   const handleDraftFollowUp = async () => {
+    setShowFollowUp(true);
     setFuBusy(true);
     setFuMsg({ text: "Drafting…", isError: false });
     try {
@@ -363,6 +485,41 @@ export function CallDetailPage() {
     }
   };
 
+  const togglePlay = () => {
+    const audio = audioRef.current;
+    if (!audio || !call.recording_link) return;
+    if (playing) {
+      if (typeof audio.pause === "function") audio.pause();
+      setPlaying(false);
+    } else if (typeof audio.play === "function") {
+      const res = audio.play();
+      if (res && typeof res.catch === "function") {
+        void res.catch(() => {});
+      }
+    }
+  };
+
+  const seekBy = (delta: number) => {
+    const next = Math.max(0, Math.min(totalDur, currentTime + delta));
+    setCurrentTime(next);
+    if (audioRef.current) audioRef.current.currentTime = next;
+  };
+
+  const cycleSpeed = () => {
+    const nextIdx = (speedIdx + 1) % SPEEDS.length;
+    setSpeedIdx(nextIdx);
+    if (audioRef.current) audioRef.current.playbackRate = SPEEDS[nextIdx];
+  };
+
+  const handleScrubClick = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const target = ratio * totalDur;
+    setCurrentTime(target);
+    if (audioRef.current) audioRef.current.currentTime = target;
+  };
+
   const renderInsightCard = (item: Pick<InsightItem, "title" | "detail" | "severity" | "evidence">, idx: number) => (
     <div key={`${item.title}-${idx}`} className={`insight s-${item.severity}`}>
       <div className="title">{item.title}</div>
@@ -383,46 +540,45 @@ export function CallDetailPage() {
     </div>
   );
 
-  const st = call.stats;
-  const selStartSegment = sel ? call.segments[sel.from] : null;
-  const selEndSegment = sel ? call.segments[sel.to] : null;
+  const selStartSegment = sel ? call.segments.find((s) => s.id === sel.from) ?? call.segments[sel.from] : null;
+  const selEndSegment = sel ? call.segments.find((s) => s.id === sel.to) ?? call.segments[sel.to] : null;
+  const progressPct = Math.max(0, Math.min(100, (currentTime / totalDur) * 100));
 
   return (
     <>
-      <div>
-        <Link to="/" className="no-print">
-          ← All calls
+      <div className="call-topbar">
+        <Link to="/" className="btn ghost no-print">
+          <BackIcon /> All calls
         </Link>
-        <div className="page-head" style={{ marginTop: 8 }}>
-          <h1>{call.call_id || shortId(call.id)}</h1>
-          <StatusTag status={call.status} />
-          <span className="spacer" />
-          <span className="no-print" style={{ display: "contents" }}>
-            {actionError && <span className="msg error">{actionError}</span>}
-            {call.status === "done" && (
-              <button className="btn" type="button" onClick={() => window.print()}>
-                Print
-              </button>
-            )}
-            {call.status === "done" && (
-              <button
-                className="btn"
-                type="button"
-                disabled={rerunBusy}
-                title="Apply current settings (competitor list, rules, LLM) to this call"
-                onClick={handleRerun}
-              >
-                {rerunBusy ? "Re-analyzing…" : "Re-run analysis"}
-              </button>
-            )}
-            <button className="btn danger" type="button" disabled={deleteBusy} onClick={handleDeleteCall}>
-              Delete call
+        <h1>{call.call_id || shortId(call.id)}</h1>
+        <Chip severity="info">{call.source}</Chip>
+        <StatusTag status={call.status} />
+        <span className="meta">
+          {`${call.duration_s == null ? "length unknown" : fmtTime(call.duration_s)} · added ${fmtDate(call.created_at)}`}
+        </span>
+        <span className="spacer" />
+        <span className="no-print" style={{ display: "contents" }}>
+          {actionError && <span className="msg error">{actionError}</span>}
+          {call.status === "done" && (
+            <button className="btn" type="button" onClick={() => window.print()}>
+              Print
             </button>
-          </span>
-        </div>
-        <p className="meta" style={{ margin: "-8px 0 16px" }}>
-          {`${call.source} · ${call.duration_s == null ? "length unknown" : fmtTime(call.duration_s)} · added ${fmtDate(call.created_at)}`}
-        </p>
+          )}
+          {call.status === "done" && (
+            <button
+              className="btn"
+              type="button"
+              disabled={rerunBusy}
+              title="Apply current settings (competitor list, rules, LLM) to this call"
+              onClick={handleRerun}
+            >
+              {rerunBusy ? "Re-analyzing…" : "Re-run analysis"}
+            </button>
+          )}
+          <button className="btn danger" type="button" disabled={deleteBusy} onClick={handleDeleteCall}>
+            Delete call
+          </button>
+        </span>
       </div>
 
       {call.status !== "done" ? (
@@ -434,15 +590,94 @@ export function CallDetailPage() {
           )}
         </div>
       ) : (
-        <div className="detail">
-          <div>
-            <section className="panel summary" aria-label="Summary">
-              <h2>Summary</h2>
-              <p>{call.summary}</p>
+        <div className={`call-workspace${expanded ? " expanded" : ""}`}>
+          {/* Left rail: Participants, CRM Info, Call Details, Follow-up, Speakers */}
+          <aside className="rail-panel" aria-label="Call details and CRM">
+            <div className="rail-section">
+              <div className="rail-title">
+                <span>Participants</span>
+                <span className="mono">{speakers.length} total</span>
+              </div>
+              <div className="avatars" aria-label="Speakers on call">
+                {speakers.slice(0, 4).map((spk) => (
+                  <span
+                    key={spk}
+                    className={`avatar-circle av-${spkIndex(spk)}`}
+                    title={spk}
+                  >
+                    {initials(spk)}
+                  </span>
+                ))}
+                {speakers.length > 4 && (
+                  <span className="avatar-circle">+{speakers.length - 4}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="rail-section">
+              <label htmlFor="call-deal" className="rail-title" style={{ marginTop: 0 }}>
+                CRM Info
+              </label>
+              <select
+                id="call-deal"
+                aria-label="Deal"
+                value={selectedDealId}
+                onChange={(e) => void handleDealChange(e.target.value)}
+              >
+                <option value="">No deal</option>
+                {deals.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.source === "manual" ? d.name : `${d.name} (${d.source})`}
+                  </option>
+                ))}
+              </select>
+              {dealMsg.text && (
+                <div className={dealMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
+                  {dealMsg.text}
+                </div>
+              )}
+              {call.deal && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="crm-row">
+                    <span className="crm-k">Deal</span>
+                    <span className="crm-v">
+                      <Link to={`/deals/${encodeURIComponent(call.deal.id)}`}>{call.deal.name}</Link>
+                    </span>
+                  </div>
+                  {linkedDeal?.stage && (
+                    <div className="crm-row">
+                      <span className="crm-k">Stage</span>
+                      <span className="crm-v">{linkedDeal.stage}</span>
+                    </div>
+                  )}
+                  {linkedDeal && linkedDeal.amount != null && (
+                    <div className="crm-row">
+                      <span className="crm-k">Amount</span>
+                      <span className="crm-v mono">{money(linkedDeal.amount)}</span>
+                    </div>
+                  )}
+                  {linkedDeal && (
+                    <div className="crm-row">
+                      <span className="crm-k">Deal Alerts</span>
+                      <span className="crm-v">{linkedDeal.risks.length} Warnings</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="rail-section">
+              <div className="rail-title">
+                <span>Call details</span>
+              </div>
+              <div className="rep-pill">
+                <span className="dot" />
+                <span>{repName}</span>
+                <span className="meta" style={{ marginLeft: "auto" }}>Primary rep</span>
+              </div>
 
               {shareEntries.length > 0 && (
-                <div>
-                  <h2 style={{ marginTop: 4 }}>Talk share</h2>
+                <div style={{ marginBottom: 10 }}>
                   <div
                     className="talk"
                     role="img"
@@ -466,188 +701,175 @@ export function CallDetailPage() {
                 </div>
               )}
 
-              {st && st.rubric && (
-                <div>
-                  <h2 style={{ marginTop: 4 }}>{`Call score ${st.score}/100`}</h2>
-                  <p className="help" style={{ margin: "-6px 0 8px" }}>
-                    {`${st.rep}: longest monologue ${fmtTime(st.longest_monologue_s)}, ${st.questions} question${st.questions === 1 ? "" : "s"}, ${st.switches_per_min} speaker switches a minute.`}
-                  </p>
-                  <table className="rubric">
-                    <tbody>
-                      {st.rubric.map((r) => (
-                        <tr key={r.label}>
-                          <td>{r.label}</td>
-                          <td className="meta" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                            {`${r.points} / ${r.weight}`}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <div>
-                <h2 style={{ marginTop: 4 }}>Deal</h2>
-                <div className="row-actions" style={{ marginTop: 0 }}>
-                  <select
-                    id="call-deal"
-                    aria-label="Deal"
-                    value={selectedDealId}
-                    onChange={(e) => void handleDealChange(e.target.value)}
-                  >
-                    <option value="">No deal</option>
-                    {deals.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.source === "manual" ? d.name : `${d.name} (${d.source})`}
-                      </option>
-                    ))}
-                  </select>
-                  {call.deal && <Link to={`/deals/${encodeURIComponent(call.deal.id)}`}>Open deal</Link>}
-                  <span className={dealMsg.isError ? "msg error" : "msg"} role="status">
-                    {dealMsg.text}
-                  </span>
-                </div>
-              </div>
-
-              {call.segments.length > 0 && (
-                <div>
-                  <h2 style={{ marginTop: 4 }}>Follow-up</h2>
-                  {fuDraft !== null && (
-                    <textarea
-                      ref={fuBoxRef}
-                      aria-label="Follow-up email draft"
-                      style={{ minHeight: 220, fontFamily: "inherit", marginTop: 8 }}
-                      value={fuDraft}
-                      onChange={(e) => setFuDraft(e.target.value)}
-                    />
-                  )}
-                  <div className="row-actions">
-                    <button className="btn" type="button" disabled={fuBusy} onClick={handleDraftFollowUp}>
-                      Draft follow-up email
-                    </button>
-                    {fuDraft !== null && (
-                      <button className="btn" type="button" onClick={handleCopyFollowUp}>
-                        Copy
-                      </button>
-                    )}
-                    <span className={fuMsg.isError ? "msg error" : "msg"} role="status">
-                      {fuMsg.text}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {speakers.length > 0 && (
-                <form className="speakers" onSubmit={handleSaveSpeakers}>
-                  <h2>Speakers</h2>
-                  <p className="help" style={{ margin: "-6px 0 8px" }}>
-                    {call.rep_speaker
-                      ? "Rename speakers or change who the rep is."
-                      : "Who is the rep? (Guessed: whoever spoke first.)"}
-                  </p>
-                  {speakers.map((orig, i) => (
-                    <div key={orig} className="spk-row">
-                      <input
-                        type="text"
-                        id={`spk-name-${i}`}
-                        aria-label={`Name for ${orig}`}
-                        maxLength={40}
-                        value={speakerNames[orig] ?? orig}
-                        onChange={(e) =>
-                          setSpeakerNames((prev) => ({
-                            ...prev,
-                            [orig]: e.target.value,
-                          }))
-                        }
-                      />
-                      <label>
-                        <input
-                          type="radio"
-                          name="rep"
-                          value={orig}
-                          checked={repSpeaker === orig}
-                          onChange={() => setRepSpeaker(orig)}
-                        />
-                        Rep
-                      </label>
+              {st && (
+                <>
+                  <h2 style={{ fontSize: 14, margin: "8px 0 6px" }}>{`Call score ${st.score}/100`}</h2>
+                  {repSharePct !== null && (
+                    <div className="crm-row">
+                      <span className="crm-k">Talk / Listen ratio</span>
+                      <span className="crm-v mono">{repSharePct}%</span>
                     </div>
-                  ))}
-                  <div className="row-actions">
-                    <button className="btn" type="submit" disabled={spkBusy}>
-                      Save and re-analyze
-                    </button>
-                    <span className={spkMsg.isError ? "msg error" : "msg"} role="status">
-                      {spkMsg.text}
-                    </span>
+                  )}
+                  <div className="crm-row">
+                    <span className="crm-k">Longest Monologue</span>
+                    <span className="crm-v mono">{fmtTime(st.longest_monologue_s)}</span>
                   </div>
-                </form>
+                  <div className="crm-row">
+                    <span className="crm-k">Questions</span>
+                    <span className="crm-v mono">{st.questions}</span>
+                  </div>
+                  <div className="crm-row">
+                    <span className="crm-k">Switches / min</span>
+                    <span className="crm-v mono">{st.switches_per_min}</span>
+                  </div>
+                  {st.rubric && (
+                    <table className="rubric" style={{ marginTop: 8 }}>
+                      <tbody>
+                        {st.rubric.map((r) => (
+                          <tr key={r.label}>
+                            <td>{r.label}</td>
+                            <td className="meta mono" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                              {`${r.points} / ${r.weight}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </>
               )}
-            </section>
+            </div>
 
-            {call.insights.length ? (
-              <div>
-                {GROUPS.map(([title, sevs]) => {
-                  const items = call.insights.filter((i) => sevs.includes(i.severity));
-                  if (!items.length) return null;
-                  return (
-                    <section key={title} className="group" aria-label={title}>
-                      <h2 className="group-title">
-                        {title}
-                        <Chip severity={sevs[0]}>{String(items.length)}</Chip>
-                      </h2>
-                      {items.map(renderInsightCard)}
-                    </section>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="empty">No insights for this call.</p>
-            )}
-
-            {call.trackers.length > 0 && (
-              <section className="group" aria-label="Trackers">
-                <h2 className="group-title">
-                  Trackers
-                  <Chip severity="info">{String(call.trackers.length)}</Chip>
-                </h2>
-                {call.trackers.map((t, idx) =>
-                  renderInsightCard(
-                    {
-                      title: `${t.name}: ${t.count} mention${t.count === 1 ? "" : "s"}`,
-                      detail: null,
-                      severity: "info",
-                      evidence: t.hits,
-                    },
-                    idx,
-                  ),
+            {call.segments.length > 0 && (
+              <div className="rail-section no-print">
+                <div className="rail-title">
+                  <span>Follow-up</span>
+                </div>
+                <div className="row-actions" style={{ marginTop: 0 }}>
+                  <button className="btn" type="button" disabled={fuBusy} onClick={handleDraftFollowUp}>
+                    Draft follow-up email
+                  </button>
+                  {fuDraft !== null && (
+                    <button className="btn ghost" type="button" onClick={handleCopyFollowUp}>
+                      Copy
+                    </button>
+                  )}
+                </div>
+                {(showFollowUp || fuDraft !== null) && (
+                  <>
+                    {fuDraft !== null && (
+                      <textarea
+                        ref={fuBoxRef}
+                        aria-label="Follow-up email draft"
+                        style={{ minHeight: 160, fontFamily: "inherit", marginTop: 8 }}
+                        value={fuDraft}
+                        onChange={(e) => setFuDraft(e.target.value)}
+                      />
+                    )}
+                    {fuMsg.text && (
+                      <div className={fuMsg.isError ? "msg error" : "msg"} role="status" style={{ marginTop: 6 }}>
+                        {fuMsg.text}
+                      </div>
+                    )}
+                  </>
                 )}
-              </section>
-            )}
-          </div>
-
-          <section className="panel" aria-label="Recording and transcript">
-            {call.recording_link && (
-              <div className="player">
-                <audio
-                  ref={audioRef}
-                  controls
-                  preload="metadata"
-                  src={apiUrl(call.recording_link)}
-                  onTimeUpdate={() => {
-                    const audio = audioRef.current;
-                    if (audio && clipEndRef.current != null && audio.currentTime >= clipEndRef.current) {
-                      audio.pause();
-                      clipEndRef.current = null;
-                    }
-                  }}
-                />
               </div>
             )}
+
+            {speakers.length > 0 && (
+              <div className="rail-section no-print">
+                <div className="rail-title">
+                  <span>Speakers</span>
+                  <button
+                    type="button"
+                    className="linkish"
+                    aria-expanded={showManageSpeakers}
+                    onClick={() => setShowManageSpeakers((v) => !v)}
+                  >
+                    {showManageSpeakers ? "Hide" : "Edit"}
+                  </button>
+                </div>
+                {showManageSpeakers && (
+                  <form className="speakers" onSubmit={handleSaveSpeakers}>
+                    <p className="help" style={{ margin: "0 0 4px" }}>
+                      {call.rep_speaker
+                        ? "Rename speakers or change who the rep is."
+                        : "Who is the rep? (Guessed: whoever spoke first.)"}
+                    </p>
+                    {speakers.map((orig, i) => (
+                      <div key={orig} className="spk-row">
+                        <input
+                          type="text"
+                          id={`spk-name-${i}`}
+                          aria-label={`Name for ${orig}`}
+                          maxLength={40}
+                          value={speakerNames[orig] ?? orig}
+                          onChange={(e) =>
+                            setSpeakerNames((prev) => ({
+                              ...prev,
+                              [orig]: e.target.value,
+                            }))
+                          }
+                        />
+                        <label>
+                          <input
+                            type="radio"
+                            name="rep"
+                            value={orig}
+                            checked={repSpeaker === orig}
+                            onChange={() => setRepSpeaker(orig)}
+                          />
+                          Rep
+                        </label>
+                      </div>
+                    ))}
+                    <div className="row-actions">
+                      <button className="btn" type="submit" disabled={spkBusy}>
+                        Save and re-analyze
+                      </button>
+                      <span className={spkMsg.isError ? "msg error" : "msg"} role="status">
+                        {spkMsg.text}
+                      </span>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )}
+          </aside>
+
+          {/* Center stage: Transcript / Summary tabs, segment cards, interactive player + speaker tracks */}
+          <section className="stage-panel" aria-label="Recording and transcript">
+            <div className="stage-head no-print">
+              <div className="seg-ctl" role="group" aria-label="Stage view">
+                <button
+                  type="button"
+                  aria-pressed={stageTab === "transcript"}
+                  onClick={() => setStageTab("transcript")}
+                >
+                  Transcript
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={stageTab === "summary"}
+                  onClick={() => setStageTab("summary")}
+                >
+                  Summary
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn ghost"
+                aria-label={expanded ? "Show side inspector" : "Expand transcript"}
+                title={expanded ? "Show side inspector" : "Expand transcript"}
+                onClick={() => setExpanded((v) => !v)}
+              >
+                <ExpandIcon />
+              </button>
+            </div>
 
             {sel && selStartSegment && selEndSegment && (
               <div className="selbar no-print">
-                <div className="row-actions">
+                <div className="row-actions" style={{ marginTop: 0 }}>
                   <span className="meta">
                     {sel.from === sel.to
                       ? `Line at ${fmtTime(selStartSegment.start_s)}`
@@ -699,66 +921,381 @@ export function CallDetailPage() {
               </div>
             )}
 
-            <div className="transcript" tabIndex={0} aria-label="Transcript">
-              {call.segments.map((s) => {
-                const segComments = call.comments.filter((c) => c.segment_id === s.id);
-                const isPicked = Boolean(sel && s.id >= sel.from && s.id <= sel.to);
-                const isHit = hitSegId === s.id;
-                return (
-                  <div
-                    key={s.id}
-                    id={`seg-${s.id}`}
-                    ref={(node) => {
-                      if (node) segRefs.current.set(s.id, node);
-                      else segRefs.current.delete(s.id);
-                    }}
-                    className={`seg${isHit ? " hit" : ""}${isPicked ? " picked" : ""}`}
-                  >
-                    <button
-                      className="ts"
-                      type="button"
-                      title={`${call.recording_link ? "Play from here" : "Select"}. Shift-click another line to select a range.`}
-                      onClick={(e) => {
-                        selectRange(e.shiftKey && sel ? sel.from : s.id, s.id);
-                        jump(s.id, s.start_s, !e.shiftKey);
-                      }}
-                    >
-                      {fmtTime(s.start_s)}
-                    </button>
-                    <div>
-                      <span className={`speaker spk-${spkIndex(s.speaker)}`}>{`${s.speaker}:`}</span>
-                      {s.text}
-                      {segComments.length > 0 && (
-                        <div className="comments">
-                          {segComments.map((c) => {
-                            const canDelete = Boolean(me && (me.actor === c.author || me.admin));
-                            return (
-                              <div key={c.id} className="comment">
-                                <div className="meta">
-                                  {`${formatActor(c.author)} · ${fmtDate(c.created_at)} `}
-                                  {canDelete && (
-                                    <button
-                                      type="button"
-                                      className="link"
-                                      aria-label="Delete comment"
-                                      onClick={() => handleDeleteComment(c.id)}
-                                    >
-                                      Delete
-                                    </button>
-                                  )}
-                                </div>
-                                <div>{c.body}</div>
-                              </div>
-                            );
-                          })}
+            {stageTab === "summary" ? (
+              <div className="summary-preview">
+                <h3>
+                  <SparklesIcon /> AI Call Summary
+                </h3>
+                <p>{call.summary || "No summary generated for this call yet."}</p>
+              </div>
+            ) : (
+              <div className="transcript-cards" tabIndex={0} aria-label="Transcript">
+                {filteredSegments.length === 0 ? (
+                  <p className="empty">No transcript lines match your search.</p>
+                ) : (
+                  filteredSegments.map((s) => {
+                    const segComments = call.comments.filter((c) => c.segment_id === s.id);
+                    const isPicked = Boolean(sel && s.id >= sel.from && s.id <= sel.to);
+                    const isHit = hitSegId === s.id;
+                    const tags = segTags.get(s.id) || [];
+                    return (
+                      <div
+                        key={s.id}
+                        id={`seg-${s.id}`}
+                        ref={(node) => {
+                          if (node) segRefs.current.set(s.id, node);
+                          else segRefs.current.delete(s.id);
+                        }}
+                        className={`seg-card${isHit ? " hit" : ""}${isPicked ? " picked" : ""}`}
+                      >
+                        <div className="seg-card-top">
+                          <button
+                            className="ts"
+                            type="button"
+                            title={`${call.recording_link ? "Play from here" : "Select"}. Shift-click another line to select a range.`}
+                            onClick={(e) => {
+                              selectRange(e.shiftKey && sel ? sel.from : s.id, s.id);
+                              jump(s.id, s.start_s, !e.shiftKey);
+                            }}
+                          >
+                            {fmtTime(s.start_s)}
+                          </button>
+                          <span className={`speaker spk-${spkIndex(s.speaker)}`}>{`${s.speaker}:`}</span>
+                          {tags.length > 0 && (
+                            <div className="seg-tags">
+                              {tags.map((tag) => (
+                                <Chip key={tag.label} severity={tag.severity}>
+                                  {tag.label}
+                                </Chip>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
+                        <div className="seg-body">{s.text}</div>
+                        {segComments.length > 0 && (
+                          <div className="comments">
+                            {segComments.map((c) => {
+                              const canDelete = Boolean(me && (me.actor === c.author || me.admin));
+                              return (
+                                <div key={c.id} className="comment">
+                                  <div className="meta">
+                                    {`${formatActor(c.author)} · ${fmtDate(c.created_at)} `}
+                                    {canDelete && (
+                                      <button
+                                        type="button"
+                                        className="link"
+                                        aria-label="Delete comment"
+                                        onClick={() => handleDeleteComment(c.id)}
+                                      >
+                                        Delete
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div>{c.body}</div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {(call.recording_link || call.segments.length > 0) && (
+              <div className="player-card no-print">
+                {call.recording_link && (
+                  <audio
+                    ref={audioRef}
+                    preload="metadata"
+                    src={apiUrl(call.recording_link)}
+                    onLoadedMetadata={() => {
+                      const d = audioRef.current?.duration;
+                      if (d && Number.isFinite(d)) setMediaDuration(d);
+                    }}
+                    onPlay={() => setPlaying(true)}
+                    onPause={() => setPlaying(false)}
+                    onEnded={() => setPlaying(false)}
+                    onTimeUpdate={() => {
+                      const audio = audioRef.current;
+                      if (!audio) return;
+                      setCurrentTime(audio.currentTime);
+                      if (clipEndRef.current != null && audio.currentTime >= clipEndRef.current) {
+                        audio.pause();
+                        clipEndRef.current = null;
+                      }
+                    }}
+                  />
+                )}
+
+                <div className="player-controls">
+                  <button
+                    type="button"
+                    className="speed-pill"
+                    aria-label="Playback speed"
+                    onClick={cycleSpeed}
+                  >
+                    {SPEEDS[speedIdx]}x
+                  </button>
+
+                  {call.recording_link && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        aria-label="Back 10 seconds"
+                        onClick={() => seekBy(-10)}
+                      >
+                        <SkipBackIcon />
+                      </button>
+                      <button
+                        type="button"
+                        className="play-btn"
+                        aria-label={playing ? "Pause recording" : "Play recording"}
+                        onClick={togglePlay}
+                      >
+                        {playing ? <PauseIcon /> : <PlayIcon />}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        aria-label="Forward 10 seconds"
+                        onClick={() => seekBy(10)}
+                      >
+                        <SkipForwardIcon />
+                      </button>
+                    </>
+                  )}
+
+                  <div className="scrubber-wrap">
+                    <span className="mono meta">{fmtTime(Math.floor(currentTime))}</span>
+                    <div
+                      className="scrubber-bar"
+                      role="slider"
+                      aria-label="Call timeline"
+                      aria-valuemin={0}
+                      aria-valuemax={Math.round(totalDur)}
+                      aria-valuenow={Math.round(currentTime)}
+                      tabIndex={0}
+                      onClick={handleScrubClick}
+                    >
+                      <div className="scrubber-fill" style={{ width: `${progressPct.toFixed(1)}%` }} />
+                      {scrubberPins.slice(0, 8).map((pin) => {
+                        const left = Math.max(2, Math.min(98, (pin.start_s / totalDur) * 100));
+                        return (
+                          <button
+                            key={`${pin.segment_id}-${pin.label}`}
+                            type="button"
+                            className="scrubber-pin"
+                            style={{ left: `${left.toFixed(1)}%` }}
+                            title={`${fmtTime(pin.start_s)} — ${pin.label}`}
+                            aria-label={`Jump to pin at ${fmtTime(pin.start_s)}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              jump(pin.segment_id, pin.start_s);
+                            }}
+                          >
+                            ★
+                          </button>
+                        );
+                      })}
                     </div>
+                    <span className="mono meta">{fmtTime(Math.round(totalDur))}</span>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+
+                {speakers.length > 0 && call.segments.length > 0 && (
+                  <div className="speaker-tracks" aria-label="Speaker timeline">
+                    {speakers.slice(0, 4).map((spk) => {
+                      const turns = call.segments
+                        .map((seg, i) => ({
+                          seg,
+                          nextStart: call.segments[i + 1]?.start_s ?? Math.min(totalDur, seg.start_s + 12),
+                        }))
+                        .filter((item) => item.seg.speaker === spk);
+
+                      return (
+                        <div key={spk} className="spk-track-row">
+                          <span className="spk-track-name" title={spk}>
+                            {spk}
+                          </span>
+                          <div className="spk-track-lane">
+                            {turns.map(({ seg, nextStart }) => {
+                              const leftPct = Math.max(0, Math.min(98, (seg.start_s / totalDur) * 100));
+                              const widthPct = Math.max(
+                                1.5,
+                                Math.min(100 - leftPct, ((nextStart - seg.start_s) / totalDur) * 100),
+                              );
+                              return (
+                                <button
+                                  key={seg.id}
+                                  type="button"
+                                  className={`spk-turn-bar t-${spkIndex(spk)}`}
+                                  style={{ left: `${leftPct.toFixed(1)}%`, width: `${widthPct.toFixed(1)}%` }}
+                                  title={`${spk} at ${fmtTime(seg.start_s)}`}
+                                  aria-label={`Play ${spk} turn at ${fmtTime(seg.start_s)}`}
+                                  onClick={() => jump(seg.id, seg.start_s)}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
+
+          {/* Right inspector: Highlights / Comments tabs, transcript search, AI Summary, insights/comments */}
+          {!expanded && (
+            <aside className="rail-panel" aria-label="Insights and comments">
+              <div className="seg-ctl no-print" role="group" aria-label="Inspector tab">
+                <button
+                  type="button"
+                  aria-pressed={rightTab === "highlights"}
+                  onClick={() => setRightTab("highlights")}
+                >
+                  Highlights
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={rightTab === "comments"}
+                  onClick={() => setRightTab("comments")}
+                >
+                  Comments
+                  {call.comments.length > 0 && <span className="notif-dot" />}
+                </button>
+              </div>
+
+              <div className="search-box no-print">
+                <SearchIcon />
+                <input
+                  type="search"
+                  aria-label="Search within transcript"
+                  placeholder="Search within transcript"
+                  value={transcriptQuery}
+                  onChange={(e) => setTranscriptQuery(e.target.value)}
+                />
+              </div>
+
+              {call.summary && (
+                <div className="summary-preview">
+                  <h3>
+                    <SparklesIcon /> AI Call Summary
+                  </h3>
+                  <p>{call.summary}</p>
+                </div>
+              )}
+
+              {rightTab === "highlights" ? (
+                <>
+                  {call.insights.length ? (
+                    <div>
+                      {GROUPS.map(([title, sevs]) => {
+                        const items = call.insights.filter((i) => sevs.includes(i.severity));
+                        if (!items.length) return null;
+                        return (
+                          <section key={title} className="group" aria-label={title}>
+                            <h2 className="group-title">
+                              {title}
+                              <Chip severity={sevs[0]}>{String(items.length)}</Chip>
+                            </h2>
+                            {items.map(renderInsightCard)}
+                          </section>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="empty">No insights for this call.</p>
+                  )}
+
+                  {call.trackers.length > 0 && (
+                    <section className="group" aria-label="Trackers">
+                      <h2 className="group-title">
+                        Trackers
+                        <Chip severity="info">{String(call.trackers.length)}</Chip>
+                      </h2>
+                      {call.trackers.map((t, idx) =>
+                        renderInsightCard(
+                          {
+                            title: `${t.name}: ${t.count} mention${t.count === 1 ? "" : "s"}`,
+                            detail: null,
+                            severity: "info",
+                            evidence: t.hits,
+                          },
+                          idx,
+                        ),
+                      )}
+                    </section>
+                  )}
+                </>
+              ) : (
+                <div>
+                  {call.comments.length === 0 ? (
+                    <p className="empty">No comments yet. Select a line or add one below.</p>
+                  ) : (
+                    call.comments.map((c) => {
+                      const seg = call.segments.find((s) => s.id === c.segment_id);
+                      const canDelete = Boolean(me && (me.actor === c.author || me.admin));
+                      return (
+                        <div key={c.id} className="comment" style={{ marginTop: 0, marginBottom: 8 }}>
+                          <div className="meta">
+                            {`${formatActor(c.author)} · ${fmtDate(c.created_at)} `}
+                            {seg && (
+                              <button
+                                type="button"
+                                className="link"
+                                style={{ marginRight: 6 }}
+                                onClick={() => jump(seg.id, seg.start_s, false)}
+                              >
+                                {fmtTime(seg.start_s)}
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="link"
+                                aria-label="Delete comment"
+                                onClick={() => handleDeleteComment(c.id)}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                          <div>{c.body}</div>
+                        </div>
+                      );
+                    })
+                  )}
+
+                  {call.segments.length > 0 && (
+                    <form onSubmit={handleRailCommentSubmit} style={{ marginTop: 12 }}>
+                      <label htmlFor="rail-comment-box" style={{ marginTop: 0 }}>
+                        Add coaching note
+                      </label>
+                      <textarea
+                        id="rail-comment-box"
+                        maxLength={2000}
+                        style={{ minHeight: 68, fontFamily: "inherit" }}
+                        placeholder="Add a comment on this call…"
+                        value={railNoteBody}
+                        onChange={(e) => setRailNoteBody(e.target.value)}
+                      />
+                      <div className="row-actions">
+                        <button className="btn primary" type="submit" disabled={commentBusy || !railNoteBody.trim()}>
+                          Post comment
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+            </aside>
+          )}
         </div>
       )}
 

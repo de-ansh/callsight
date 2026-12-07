@@ -50,9 +50,33 @@ export function DealDetailPage() {
         <h1>{deal.name}</h1>
         {deal.source !== "manual" && <Chip severity="info">{deal.source}</Chip>}
       </div>
-      <p className="meta" style={{ margin: "-8px 0 16px" }}>
-        {`${deal.stage ? `Stage ${deal.stage} · ` : ""}${deal.amount != null ? `Amount ${money(deal.amount)} · ` : ""}${deal.calls} call${deal.calls === 1 ? "" : "s"}${deal.avg_score == null ? "" : ` · average score ${deal.avg_score}`}`}
-      </p>
+
+      <div className="tiles">
+        <div className="panel tile">
+          <div className="num" style={{ fontSize: 20 }}>
+            {deal.stage || "–"}
+          </div>
+          <div className="lbl">Stage</div>
+        </div>
+        <div className="panel tile">
+          <div className="num" style={{ fontSize: 20 }}>
+            {money(deal.amount)}
+          </div>
+          <div className="lbl">Amount</div>
+        </div>
+        <div className="panel tile">
+          <div className="num" style={{ fontSize: 20 }}>
+            {String(deal.calls)}
+          </div>
+          <div className="lbl">Linked calls</div>
+        </div>
+        <div className="panel tile">
+          <div className="num" style={{ fontSize: 20 }}>
+            {deal.avg_score == null ? "–" : String(deal.avg_score)}
+          </div>
+          <div className="lbl">Average score</div>
+        </div>
+      </div>
 
       {deal.risks.length > 0 && (
         <section className="panel" aria-label="Warnings" style={{ marginBottom: 16 }}>
@@ -82,10 +106,12 @@ export function DealDetailPage() {
                 {deal.call_list.map((c) => (
                   <tr key={c.id}>
                     <td>
-                      <Link to={`/calls/${encodeURIComponent(c.id)}`}>{c.external_id || shortId(c.id)}</Link>
+                      <Link className="callname" to={`/calls/${encodeURIComponent(c.id)}`}>
+                        {c.external_id || shortId(c.id)}
+                      </Link>
                     </td>
                     <td className="meta">{fmtDate(c.created_at)}</td>
-                    <td>{c.score == null ? "–" : String(c.score)}</td>
+                    <td className="mono">{c.score == null ? "–" : String(c.score)}</td>
                     <td>{c.summary || "–"}</td>
                   </tr>
                 ))}

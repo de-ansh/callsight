@@ -55,12 +55,14 @@ export function SettingsPage() {
       <div className="page-head">
         <h1>Settings</h1>
       </div>
-      <CompetitorsCard initialCompetitors={settings.competitors} />
-      <TrackersCard initialTrackers={settings.trackers} />
-      <GeminiCard />
-      <ConnectorsCard meetResult={meetResult} />
-      <ReanalyzeAllCard />
-      <AccessCard />
+      <div className="settings-grid">
+        <CompetitorsCard initialCompetitors={settings.competitors} />
+        <TrackersCard initialTrackers={settings.trackers} />
+        <GeminiCard />
+        <ReanalyzeAllCard />
+        <ConnectorsCard meetResult={meetResult} />
+        <AccessCard />
+      </div>
     </>
   );
 }

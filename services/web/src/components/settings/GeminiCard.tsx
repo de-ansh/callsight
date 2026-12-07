@@ -77,7 +77,7 @@ export function GeminiCard() {
   const isOn = Boolean(status?.configured || status?.env_configured);
 
   return (
-    <section className="panel narrow" style={{ marginTop: 16 }} aria-label="Gemini LLM">
+    <section className="panel" aria-label="Gemini LLM">
       <h2>
         Gemini LLM {isOn ? <Chip severity="info">on</Chip> : null}
       </h2>

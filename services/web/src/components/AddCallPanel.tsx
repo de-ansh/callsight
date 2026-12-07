@@ -2,6 +2,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/endpoints";
 import { useAuth } from "../context/AuthContext";
+import { UploadIcon } from "./Icons";
 
 type AddMode = "upload" | "paste";
 
@@ -13,14 +14,12 @@ export function AddCallPanel({ onAdded }: { onAdded: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; isError: boolean }>({ text: "", isError: false });
 
-  // Upload form state
   const fileRef = useRef<HTMLInputElement>(null);
   const [audioName, setAudioName] = useState("");
   const [repName, setRepName] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [repChannel, setRepChannel] = useState<"left" | "right">("left");
 
-  // Paste form state
   const [textName, setTextName] = useState("");
   const [transcript, setTranscript] = useState("");
 
@@ -95,34 +94,41 @@ export function AddCallPanel({ onAdded }: { onAdded: () => void }) {
 
   return (
     <section className="panel add" aria-label="Add a call">
-      <div className="tabs" role="tablist" aria-label="Add call method">
-        <button
-          id={uploadTabId}
-          type="button"
-          className="tab"
-          role="tab"
-          aria-selected={mode === "upload"}
-          onClick={() => switchMode("upload")}
-        >
-          Upload a recording
-        </button>
-        <button
-          id={pasteTabId}
-          type="button"
-          className="tab"
-          role="tab"
-          aria-selected={mode === "paste"}
-          onClick={() => switchMode("paste")}
-        >
-          Paste a transcript
-        </button>
+      <div className="add-head">
+        <div className="tabs" role="tablist" aria-label="Add call method">
+          <button
+            id={uploadTabId}
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={mode === "upload"}
+            onClick={() => switchMode("upload")}
+          >
+            Upload a recording
+          </button>
+          <button
+            id={pasteTabId}
+            type="button"
+            className="tab"
+            role="tab"
+            aria-selected={mode === "paste"}
+            onClick={() => switchMode("paste")}
+          >
+            Paste a transcript
+          </button>
+        </div>
       </div>
 
       <div role="tabpanel" aria-labelledby={uploadTabId} hidden={mode !== "upload"}>
         <form onSubmit={handleUpload}>
-          <div className="add-row">
-            <div>
-              <label htmlFor={fileId}>Recording (wav, mp3, m4a, ogg, flac, webm, mp4)</label>
+          <div className="add-grid">
+            <div className="dropzone">
+              <span style={{ color: "var(--accent-light)" }}>
+                <UploadIcon />
+              </span>
+              <label htmlFor={fileId} style={{ margin: 0, color: "var(--text)" }}>
+                Recording (wav, mp3, m4a, ogg, flac, webm, mp4)
+              </label>
               <input
                 ref={fileRef}
                 type="file"
@@ -130,65 +136,81 @@ export function AddCallPanel({ onAdded }: { onAdded: () => void }) {
                 accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4"
               />
             </div>
+
             <div>
-              <label htmlFor={audioNameId}>Call name (optional)</label>
-              <input
-                type="text"
-                id={audioNameId}
-                value={audioName}
-                onChange={(e) => setAudioName(e.target.value)}
-                placeholder="e.g. acme-discovery-1"
-              />
+              <div className="add-row">
+                <div>
+                  <label htmlFor={audioNameId} style={{ marginTop: 0 }}>
+                    Call name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    id={audioNameId}
+                    value={audioName}
+                    onChange={(e) => setAudioName(e.target.value)}
+                    placeholder="e.g. acme-discovery-1"
+                  />
+                </div>
+                <div style={{ flex: "0 0 auto", minWidth: 150 }}>
+                  <label htmlFor={repChannelId} style={{ marginTop: 0 }}>
+                    Rep is on the
+                  </label>
+                  <select
+                    id={repChannelId}
+                    value={repChannel}
+                    onChange={(e) => setRepChannel(e.target.value as "left" | "right")}
+                  >
+                    <option value="left">Left channel</option>
+                    <option value="right">Right channel</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="add-row" style={{ marginTop: 10 }}>
+                <div>
+                  <label htmlFor={repNameId} style={{ marginTop: 0 }}>
+                    Rep's name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    id={repNameId}
+                    value={repName}
+                    onChange={(e) => setRepName(e.target.value)}
+                    placeholder="e.g. Alex"
+                    maxLength={40}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={customerNameId} style={{ marginTop: 0 }}>
+                    Customer's name (optional)
+                  </label>
+                  <input
+                    type="text"
+                    id={customerNameId}
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="e.g. Priya"
+                    maxLength={40}
+                  />
+                </div>
+                <button className="btn primary" type="submit" disabled={busy}>
+                  Upload and analyze
+                </button>
+              </div>
+              <p className="help">
+                Stereo phone recordings get one speaker per channel; for mono recordings, rename speakers on the call
+                page afterwards. Nothing leaves your servers.
+              </p>
             </div>
-            <button className="btn primary" type="submit" disabled={busy}>
-              Upload and analyze
-            </button>
           </div>
-          <div className="add-row">
-            <div>
-              <label htmlFor={repNameId}>Rep's name (optional)</label>
-              <input
-                type="text"
-                id={repNameId}
-                value={repName}
-                onChange={(e) => setRepName(e.target.value)}
-                placeholder="e.g. Alex"
-                maxLength={40}
-              />
-            </div>
-            <div>
-              <label htmlFor={customerNameId}>Customer's name (optional)</label>
-              <input
-                type="text"
-                id={customerNameId}
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="e.g. Priya"
-                maxLength={40}
-              />
-            </div>
-            <div style={{ flex: "0 0 auto", minWidth: 150 }}>
-              <label htmlFor={repChannelId}>Rep is on the</label>
-              <select
-                id={repChannelId}
-                value={repChannel}
-                onChange={(e) => setRepChannel(e.target.value as "left" | "right")}
-              >
-                <option value="left">Left channel</option>
-                <option value="right">Right channel</option>
-              </select>
-            </div>
-          </div>
-          <p className="help">
-            Stereo phone recordings get one speaker per channel, and the names above label those channels. For mono
-            recordings, rename speakers on the call page afterwards. Nothing leaves your servers.
-          </p>
         </form>
       </div>
 
       <div role="tabpanel" aria-labelledby={pasteTabId} hidden={mode !== "paste"}>
         <form onSubmit={handlePaste}>
-          <label htmlFor={textNameId}>Call name (optional)</label>
+          <label htmlFor={textNameId} style={{ marginTop: 0 }}>
+            Call name (optional)
+          </label>
           <input
             type="text"
             id={textNameId}
@@ -203,7 +225,7 @@ export function AddCallPanel({ onAdded }: { onAdded: () => void }) {
             onChange={(e) => setTranscript(e.target.value)}
             placeholder={"[00:00] Alex: Thanks for joining\n[00:05] Priya: The price is too high"}
           />
-          <div style={{ marginTop: 10 }}>
+          <div style={{ marginTop: 12 }}>
             <button className="btn primary" type="submit" disabled={busy}>
               Analyze transcript
             </button>

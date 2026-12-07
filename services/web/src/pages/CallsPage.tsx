@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { downloadCallsCsv } from "../api/client";
 import { api } from "../api/endpoints";
 import { AddCallPanel } from "../components/AddCallPanel";
 import { Chip } from "../components/Chip";
+import { SearchIcon } from "../components/Icons";
 import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
 import type { CallStatus, CallSummary, SearchHit } from "../types/api";
 import { fmtDate, fmtTime, shortId } from "../utils/format";
 
-// Kept across route visits so Back from a search hit returns to the same results.
 const savedSearch = { q: "", meaning: false };
 
 export function CallsPage() {
@@ -20,7 +20,20 @@ export function CallsPage() {
   const [debouncedQuery, setDebouncedQuery] = useState(savedSearch.q);
   const [meaningMode, setMeaningMode] = useState(() => (me?.semantic_search ? savedSearch.meaning : false));
   const [statusFilter, setStatusFilter] = useState<CallStatus | "">("");
-  const [showAdd, setShowAdd] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [showFirstCallForm, setShowFirstCallForm] = useState(false);
+  const showAdd = searchParams.get("add") === "1" || showFirstCallForm;
+
+  const toggleAdd = () => {
+    const next = new URLSearchParams(searchParams);
+    if (showAdd) {
+      next.delete("add");
+      setShowFirstCallForm(false);
+    } else {
+      next.set("add", "1");
+    }
+    setSearchParams(next, { replace: true });
+  };
   const [exportBusy, setExportBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -55,10 +68,9 @@ export function CallsPage() {
       const list = await api.listCalls({ q: debouncedQuery, status: statusFilter, limit: 200 });
       setCalls(list);
       setCallsError(null);
-      const filtered = Boolean(debouncedQuery.trim() || statusFilter);
-      if (!list.length && !filtered && !autoOpenedEmpty.current) {
+      if (!list.length && !debouncedQuery.trim() && !statusFilter && !autoOpenedEmpty.current) {
         autoOpenedEmpty.current = true;
-        setShowAdd(true);
+        setShowFirstCallForm(true);
       }
       if (list.some((c) => c.status === "queued" || c.status === "processing")) {
         pollRef.current = window.setTimeout(() => {
@@ -167,7 +179,7 @@ export function CallsPage() {
           className="btn primary"
           type="button"
           aria-expanded={showAdd}
-          onClick={() => setShowAdd((prev) => !prev)}
+          onClick={toggleAdd}
         >
           {showAdd ? "Close" : "+ Add a call"}
         </button>
@@ -185,17 +197,20 @@ export function CallsPage() {
 
       <section className="panel">
         <div className="toolbar">
-          <input
-            type="search"
-            aria-label="Search calls"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              effectiveMeaning
-                ? "Describe what was said, e.g. “they need their boss to sign off”"
-                : "Search call names and what was said…"
-            }
-          />
+          <div className="search-box">
+            <SearchIcon />
+            <input
+              type="search"
+              aria-label="Search calls"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                effectiveMeaning
+                  ? "Describe what was said, e.g. “they need their boss to sign off”"
+                  : "Search call names and what was said…"
+              }
+            />
+          </div>
           {me?.semantic_search && (
             <div className="seg-ctl" role="group" aria-label="Search by">
               <button
@@ -282,7 +297,7 @@ export function CallsPage() {
                           <Link className="callname" to={target}>
                             {h.call_name || shortId(h.call_id)}
                           </Link>
-                          <span className="sub">{fmtTime(h.start_s)}</span>
+                          <span className="sub mono">{fmtTime(h.start_s)}</span>
                         </td>
                         <td>
                           <strong>{`${h.speaker}: `}</strong>
@@ -347,7 +362,7 @@ export function CallsPage() {
                         <td>
                           <StatusTag status={c.status} />
                         </td>
-                        <td className="hide-sm">{c.duration_s == null ? "–" : fmtTime(c.duration_s)}</td>
+                        <td className="hide-sm mono">{c.duration_s == null ? "–" : fmtTime(c.duration_s)}</td>
                         <td>
                           {c.status !== "done" ? (
                             <span className="meta">–</span>
@@ -361,7 +376,7 @@ export function CallsPage() {
                             </span>
                           )}
                         </td>
-                        <td className="hide-sm">{c.score == null ? "–" : String(c.score)}</td>
+                        <td className="hide-sm mono">{c.score == null ? "–" : String(c.score)}</td>
                         <td className="hide-sm meta">{fmtDate(c.created_at)}</td>
                       </tr>
                     );

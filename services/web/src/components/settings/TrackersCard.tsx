@@ -57,7 +57,7 @@ export function TrackersCard({ initialTrackers }: { initialTrackers: TrackerConf
   };
 
   return (
-    <form className="panel narrow" style={{ marginTop: 16 }} onSubmit={handleSubmit}>
+    <form className="panel" onSubmit={handleSubmit}>
       <h2>Trackers</h2>
       <p className="help">
         Topics to watch for on every call. One per line: a name, a colon, then the phrases that count, separated by

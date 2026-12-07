@@ -35,3 +35,19 @@
 - Open-core boundary (what, if anything, goes in a commercial `ee/`).
 - Which meeting/telephony sources to support first.
 - Privacy and consent requirements for recording in target markets.
+
+## Product feature backlog
+
+Ordered by what would make the existing call review workflow more useful.
+
+| Priority | Feature | What it adds |
+| --- | --- | --- |
+| Next | Saved searches and views | Save reusable call filters for a rep, source, date range, tracker, or severity. Share views within a workspace. |
+| Next | Review inbox | Assign flagged calls, mark them reviewed, and track follow-up owners and due dates. Builds on Overview and call comments. |
+| Next | Import history and retries | Show recording and transcript sync attempts, explain failures, and retry without creating duplicate calls. Validate Zoom, Meet, and HubSpot on real accounts first. |
+| Next | Configurable scorecards | Let managers adjust the existing rubric weights, add team-specific criteria, and explain how each score was calculated. |
+| Later | Clip library and coaching playlists | Save and organize existing clip links into collections for onboarding and coaching. |
+| Later | CRM workflow | Map HubSpot stages to friendly labels, schedule incremental sync, and link calls to deals with a review step. Evaluate Salesforce after that workflow is stable. |
+| Later | Evidence-linked workspace Q&A | Answer questions across calls and cite transcript timestamps. Reuse semantic search and respect organization access controls. |
+| Later | Multilingual review | Detect spoken language and validate language-specific rules, summaries, and search before enabling each supported language. |
+| Later | Recording controls | Add configurable redaction and exports with review, and allow different retention policies by source when needed. |
