@@ -119,7 +119,7 @@ export function ConnectorsCard({ meetResult }: { meetResult: string | null }) {
             </h2>
             <p className="help">
               In a Zoom webhook app, subscribe to “All Recordings have completed” (or “Recording transcript files have
-              completed”, not both) and use this endpoint URL. Callsight imports the transcript when Zoom has made one,
+              completed”, not both) and use this endpoint URL. ReplayCue imports the transcript when Zoom has made one,
               otherwise the audio.
             </p>
             <input
@@ -178,7 +178,7 @@ export function ConnectorsCard({ meetResult }: { meetResult: string | null }) {
             {g && g.configured ? (
               <div>
                 <p className="help">
-                  Connect your Google account and Callsight imports the transcripts of your meetings every few minutes.
+                  Connect your Google account and ReplayCue imports the transcripts of your meetings every few minutes.
                   Meet must be set to make transcripts.
                 </p>
                 {g.connections.length > 0 && (
