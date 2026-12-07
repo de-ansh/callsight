@@ -572,43 +572,44 @@ export function CallDetailPage() {
 
   return (
     <>
-      <div className="call-topbar call-review-header">
-        <Link to="/" className="btn ghost no-print">
+      <header className="call-topbar call-review-header">
+        <Link to="/" className="call-review-back no-print">
           <BackIcon /> All calls
         </Link>
         <div className="call-review-heading">
-          <span>CALL REVIEW</span>
           <h1>{call.call_id || shortId(call.id)}</h1>
+          <div className="call-review-meta">
+            <StatusTag status={call.status} />
+            <Chip severity="info">{call.source}</Chip>
+            <span className="meta">
+              {call.duration_s == null ? "Length unknown" : fmtTime(call.duration_s)}
+              {" · Added "}{fmtDate(call.created_at)}
+            </span>
+          </div>
         </div>
-        <Chip severity="info">{call.source}</Chip>
-        <StatusTag status={call.status} />
-        <span className="meta">
-          {`${call.duration_s == null ? "length unknown" : fmtTime(call.duration_s)} · added ${fmtDate(call.created_at)}`}
-        </span>
-        <span className="spacer" />
-        <span className="no-print" style={{ display: "contents" }}>
-          {actionError && <span className="msg error">{actionError}</span>}
+        <div className="call-review-actions no-print">
+          {actionError && <span className="msg error" role="alert">{actionError}</span>}
           {call.status === "done" && (
-            <button className="btn" type="button" onClick={() => window.print()}>
-              Print
-            </button>
-          )}
-          {call.status === "done" && (
-            <button
-              className="btn"
-              type="button"
-              disabled={rerunBusy}
-              title="Apply current settings (competitor list, rules, LLM) to this call"
-              onClick={handleRerun}
-            >
-              {rerunBusy ? "Re-analyzing…" : "Re-run analysis"}
-            </button>
+            <>
+              <button className="btn" type="button" onClick={() => window.print()}>
+                Print
+              </button>
+              <button
+                className="btn"
+                type="button"
+                disabled={rerunBusy}
+                title="Apply current settings (competitor list, rules, LLM) to this call"
+                onClick={handleRerun}
+              >
+                {rerunBusy ? "Re-analyzing…" : "Re-run analysis"}
+              </button>
+            </>
           )}
           <button className="btn danger" type="button" disabled={deleteBusy} onClick={handleDeleteCall}>
             Delete call
           </button>
-        </span>
-      </div>
+        </div>
+      </header>
 
       {call.status !== "done" ? (
         <div className="panel">
@@ -626,7 +627,10 @@ export function CallDetailPage() {
           {/* Evidence first in both visual and keyboard order */}
           {!expanded && (
             <aside className="rail-panel call-evidence-rail" aria-label="Insights and comments">
-              <h2 className="call-rail-heading">Call evidence</h2>
+              <div>
+                <h2 className="call-rail-heading">Call evidence</h2>
+                <p className="call-panel-note">Choose a quote to find it in the transcript.</p>
+              </div>
               <div className="seg-ctl no-print" role="group" aria-label="Inspector tab">
                 <button
                   type="button"
@@ -643,17 +647,6 @@ export function CallDetailPage() {
                   Comments
                   {call.comments.length > 0 && <span className="notif-dot" />}
                 </button>
-              </div>
-
-              <div className="search-box no-print">
-                <SearchIcon />
-                <input
-                  type="search"
-                  aria-label="Search within transcript"
-                  placeholder="Search within transcript"
-                  value={transcriptQuery}
-                  onChange={(e) => setTranscriptQuery(e.target.value)}
-                />
               </div>
 
               {rightTab === "highlights" ? (
@@ -765,6 +758,10 @@ export function CallDetailPage() {
 
           {/* Center stage: Transcript / Summary tabs, segment cards, interactive player + speaker tracks */}
           <section className="stage-panel" aria-label="Recording and transcript">
+            <div className="call-stage-title">
+              <h2 className="call-rail-heading">Recording &amp; transcript</h2>
+              <span className="call-panel-note">{call.segments.length} {call.segments.length === 1 ? "line" : "lines"}</span>
+            </div>
             <div className="stage-head no-print">
               <div className="seg-ctl" role="group" aria-label="Stage view">
                 <button
@@ -791,6 +788,17 @@ export function CallDetailPage() {
               >
                 <ExpandIcon />
               </button>
+            </div>
+
+            <div className="search-box no-print">
+              <SearchIcon />
+              <input
+                type="search"
+                aria-label="Search within transcript"
+                placeholder="Search within transcript"
+                value={transcriptQuery}
+                onChange={(e) => setTranscriptQuery(e.target.value)}
+              />
             </div>
 
             {sel && selStartSegment && selEndSegment && (
@@ -1078,7 +1086,11 @@ export function CallDetailPage() {
           </section>
 
           {/* Supporting rail: Participants, CRM Info, Call Details, Follow-up, Speakers */}
-          <aside className="rail-panel" aria-label="Call details and CRM">
+          <aside className="rail-panel call-context" aria-label="Call details and CRM">
+            <div className="call-context-heading">
+              <h2 className="call-rail-heading">Call context</h2>
+              <p className="call-panel-note">Participants, deal information, and follow-up.</p>
+            </div>
             <div className="rail-section">
               <div className="rail-title">
                 <span>Participants</span>
@@ -1152,7 +1164,7 @@ export function CallDetailPage() {
               )}
             </div>
 
-            <div className="rail-section">
+            <div className="rail-section call-context-metrics">
               <div className="rail-title">
                 <span>Call details</span>
               </div>
