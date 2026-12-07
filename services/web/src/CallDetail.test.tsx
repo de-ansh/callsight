@@ -34,7 +34,8 @@ it("reopens the transcript and focuses the cited line even when a search hid it"
   const rail = await screen.findByRole("complementary", { name: "Insights and comments" });
   const evidence = within(rail).getByRole("button", { name: "Jump to 07:42, Prospect" });
   expect(evidence).toHaveAccessibleDescription(`“${text}”`);
-  const search = within(rail).getByRole("searchbox", { name: "Search within transcript" });
+  const stage = screen.getByRole("region", { name: "Recording and transcript" });
+  const search = within(stage).getByRole("searchbox", { name: "Search within transcript" });
   await user.type(search, "a phrase that is not in the call");
   expect(screen.getByText(/No transcript lines match/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Summary" }));
@@ -44,4 +45,10 @@ it("reopens the transcript and focuses the cited line even when a search hid it"
   expect(search).toHaveValue("");
   expect(screen.getByRole("button", { name: "Transcript" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(text).closest(".seg-card")).toHaveFocus();
+
+  await user.click(screen.getByRole("button", { name: "Expand transcript" }));
+  expect(screen.queryByRole("complementary", { name: "Insights and comments" })).not.toBeInTheDocument();
+  expect(search).toBeVisible();
+  await user.type(search, "missing");
+  expect(screen.getByText(/No transcript lines match/)).toBeVisible();
 });
