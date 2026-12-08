@@ -155,12 +155,41 @@ def browser_principal(conn: psycopg.Connection, *, token: str) -> Principal | No
         return None
     org_id = row["org_id"]
     if row["api_key_id"]:
-        principal = principal_for_key_id(conn, org_id, row["api_key_id"])
-        return replace(principal, session_id=row["id"]) if principal and principal.purpose == "workspace" else None
-    email = row["email"]
-    if org_for_email(conn, email) != org_id:
         return None
-    return Principal(org_id, f"user:{email}", is_email_admin(conn, org_id, email), session_id=row["id"])
+    email = row["email"]
+    member = conn.execute(
+        "SELECT role FROM workspace_members WHERE org_id = %s AND email = %s AND revoked_at IS NULL",
+        (org_id, email),
+    ).fetchone()
+    if member:
+        return Principal(
+            org_id, f"user:{email}", member["role"] == "admin" or is_email_admin(conn, org_id, email),
+            session_id=row["id"],
+        )
+    return None
+
+
+def start_platform_session(conn: psycopg.Connection, email: str, hours: int) -> str:
+    token = secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM platform_sessions WHERE expires_at <= now()")
+    conn.execute(
+        "INSERT INTO platform_sessions (token_hash, email, expires_at)"
+        " VALUES (%s, %s, now() + make_interval(hours => %s))",
+        (hash_key(token), email.lower(), hours),
+    )
+    return token
+
+
+def platform_session_email(conn: psycopg.Connection, token: str) -> str | None:
+    row = conn.execute(
+        "SELECT email FROM platform_sessions WHERE token_hash = %s AND expires_at > now()",
+        (hash_key(token),),
+    ).fetchone()
+    return row["email"] if row else None
+
+
+def end_platform_session(conn: psycopg.Connection, token: str) -> None:
+    conn.execute("DELETE FROM platform_sessions WHERE token_hash = %s", (hash_key(token),))
 
 
 def key_expiry(days: int) -> datetime:
@@ -170,6 +199,7 @@ def key_expiry(days: int) -> datetime:
 # --- single sign-on: email domain -> organization -----------------------------------------
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+_EMAIL_LOCAL = re.compile(r"^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+$")
 
 
 def normalize_domain(domain: str) -> str:
@@ -221,7 +251,8 @@ def remove_org_domain(conn: psycopg.Connection, org_id: UUID, domain: str, actor
 
 def normalize_email(email: str) -> str:
     local, at, domain = email.strip().lower().rpartition("@")
-    if not at or not local or len(email) > 254 or any(c.isspace() for c in local):
+    if (not at or not local or len(email) > 254 or len(local) > 64 or not _EMAIL_LOCAL.fullmatch(local)
+            or local.startswith(".") or local.endswith(".") or ".." in local):
         raise ValueError(f"not a valid email: {email!r}")
     return f"{local}@{normalize_domain(domain)}"
 
@@ -235,7 +266,14 @@ def set_email_admin(conn: psycopg.Connection, org_id: UUID, email: str, admin: b
                 "INSERT INTO org_admins (org_id, email) VALUES (%s, %s) ON CONFLICT DO NOTHING", (org_id, email)
             ).rowcount
         else:
-            changed = conn.execute("DELETE FROM org_admins WHERE org_id = %s AND email = %s", (org_id, email)).rowcount
+            removed_email_role = conn.execute(
+                "DELETE FROM org_admins WHERE org_id = %s AND email = %s", (org_id, email)
+            ).rowcount
+            demoted_member = conn.execute(
+                "UPDATE workspace_members SET role = 'member' WHERE org_id = %s AND email = %s"
+                " AND role = 'admin' AND revoked_at IS NULL", (org_id, email)
+            ).rowcount
+            changed = removed_email_role or demoted_member
         if changed:
             conn.execute(
                 "INSERT INTO audit_log (org_id, actor, action, target) VALUES (%s, %s, %s, %s)",

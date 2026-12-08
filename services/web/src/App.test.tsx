@@ -17,36 +17,13 @@ describe("ReplayCue React UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows sign-in form when unauthenticated and signs in with an API key", async () => {
-    let session = false;
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  it("offers Google sign-in for invited workspace accounts", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url === "/auth/key" && init?.method === "POST") {
-        session = new Headers(init.headers).get("authorization") === "Bearer cs_test_secret";
-        return new Response(null, { status: session ? 204 : 401 });
-      }
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
-      if (url === "/auth/config") return jsonResponse({ sso: false, google: false });
-      if (url === "/auth/me") {
-        if (!session) return jsonResponse({ detail: "Unauthorized" }, 401);
-        return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: true, semantic_search: false });
-      }
-      if (url.startsWith("/v1/calls")) {
-        return jsonResponse([
-          {
-            id: "c1",
-            external_id: "acme-intro",
-            source: "text",
-            status: "done",
-            duration_s: 120,
-            created_at: "2026-12-01T10:00:00Z",
-            score: 88,
-            insight_count: 2,
-            high_count: 1,
-            medium_count: 0,
-          },
-        ]);
-      }
+      if (url === "/auth/config") return jsonResponse({ sso: true, google: true });
+      if (url === "/auth/platform-me") return jsonResponse({ detail: "Unauthorized" }, 401);
+      if (url === "/auth/me") return jsonResponse({ detail: "Unauthorized" }, 401);
       return jsonResponse({}, 404);
     });
 
@@ -54,16 +31,28 @@ describe("ReplayCue React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
-    const input = screen.getByLabelText("API key");
-    await userEvent.type(input, "cs_test_secret");
-    await userEvent.click(screen.getByRole("button", { name: "Continue with key" }));
-
-    expect(await screen.findByRole("heading", { name: "Calls" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/overview");
-    expect(await screen.findByText("acme-intro")).toBeInTheDocument();
-    expect(screen.getByText("1 high")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalled();
+    expect(await screen.findByRole("link", { name: "Continue with Google" })).toHaveAttribute("href", "/auth/login");
+    expect(screen.getByText(/Use the account that received your invitation/)).toBeVisible();
+    expect(screen.queryByText(/platform admin/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Trouble signing in?"));
+    expect(screen.getByText(/Check which email address you selected/)).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(localStorage.getItem("callsight.apiKey")).toBeNull();
+  });
+
+  it("keeps an invitation error visible and distinguishes unavailable sign-in", async () => {
+    window.location.hash = "#/signin?error=This%20account%20has%20no%20invitation";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (String(input) === "/auth/config") return jsonResponse({ sso: false, google: false });
+      return jsonResponse({ detail: "Unauthorized" }, 401);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This account has no invitation");
+    expect(await screen.findByText(/Sign-in isn’t configured/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Continue with Google" })).not.toBeInTheDocument();
   });
 
   it("shows overview metrics, links to flagged calls, and opens the add call form", async () => {

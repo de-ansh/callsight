@@ -10,8 +10,9 @@
 - Web UI: call list, transcript with click-to-jump evidence and audio seek, Trends, re-analysis,
   CSV export, printable summaries, opt-in search by meaning.
 - Integrations: a signed generic webhook (transcript or recording URL).
-- Operations: API keys and organizations, single sign-on (OIDC) by allowed email domain, admin
-  roles, an audit log, retention, a production compose file with backups.
+- Operations: invitation-only Google sign-in, workspace invitations, platform-admin provisioning,
+  integration API keys, workspace roles, audit logs, retention, and
+  production backups.
 
 ## Next
 

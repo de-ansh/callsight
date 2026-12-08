@@ -47,6 +47,38 @@ export function Layout({ children }: { children: ReactNode }) {
     );
   }
 
+  if (me.super_admin) {
+    return (
+      <div className="app-shell platform-shell">
+        <aside className="workspace-sidebar">
+          <Link className="brand" to="/platform">
+            <img className="brand-mark" src={replayCueMark} alt="" width="34" height="34" />
+            ReplayCue
+          </Link>
+          <nav className="workspace-nav" aria-label="Main">
+            <Link to="/platform" aria-current="page">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 4h16v16H4zM8 9h8m-8 4h8m-8 4h5" />
+              </svg>
+              Platform admin
+            </Link>
+          </nav>
+          <div className="workspace-account">
+            <span className="workspace-avatar" aria-hidden="true">S</span>
+            <div><strong title={actor}>{actor}</strong>{version && <small>{version}</small>}</div>
+          </div>
+        </aside>
+        <div className="workspace-content">
+          <header className="workspace-topbar">
+            <span className="workspace-location">Platform <span aria-hidden="true">/</span> <strong>Administration</strong></span>
+            <button type="button" className="btn" onClick={handleSignOut}>Sign out</button>
+          </header>
+          <main>{authError && <p className="error" role="alert">{authError}</p>}{children}</main>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="workspace-sidebar">

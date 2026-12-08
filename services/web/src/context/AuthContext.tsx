@@ -8,7 +8,6 @@ interface AuthContextValue {
   version: string;
   loading: boolean;
   authError: string | null;
-  signInWithKey: (key: string) => Promise<void>;
   signOut: () => Promise<boolean>;
   handleAuthError: (err: unknown) => boolean;
   clearAuthError: () => void;
@@ -26,7 +25,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshMe = useCallback(async () => {
     setLoading(true);
     try {
-      const profile = await api.me();
+      let profile: AuthMe;
+      try {
+        profile = await api.me();
+      } catch (err) {
+        if (!(err instanceof AuthError)) throw err;
+        profile = await api.platformMe();
+      }
       setMe(profile);
       setAuthError(null);
     } catch (err) {
@@ -49,19 +54,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((h) => setVersion(`v${h.version}`))
       .catch(() => {});
   }, [refreshMe]);
-
-  const signInWithKey = useCallback(
-    async (key: string) => {
-      try {
-        await api.signInWithKey(key.trim());
-        await refreshMe();
-      } catch (err) {
-        setAuthError(err instanceof AuthError ? "Invalid, expired, or revoked API key." :
-          err instanceof Error ? err.message : "Could not sign in.");
-      }
-    },
-    [refreshMe],
-  );
 
   const signOut = useCallback(async () => {
     try {
@@ -96,7 +88,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         version,
         loading,
         authError,
-        signInWithKey,
         signOut,
         handleAuthError,
         clearAuthError,

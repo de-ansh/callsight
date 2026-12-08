@@ -17,7 +17,12 @@ Set in `.env` (Compose refuses to start the production stack until these are set
 | `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` | long random values (`openssl rand -hex 24`) |
 | `CALLSIGHT_SECRET_KEY` | `openssl rand -hex 32`. Signs sessions and recording links; keep it stable |
 | `CALLSIGHT_PUBLIC_URL` | the https URL people use, e.g. `https://calls.example.com` |
-| Optional: `CALLSIGHT_OIDC_*` | single sign-on, see the README |
+| `CALLSIGHT_SUPER_ADMIN_EMAILS` | comma-separated email allowlist for platform administrators |
+| `CALLSIGHT_GOOGLE_CLIENT_ID`, `CALLSIGHT_GOOGLE_CLIENT_SECRET` | Google OAuth app for user and admin sign-in; add `/auth/callback` as an authorized redirect URI |
+| `CALLSIGHT_SMTP_FROM` | Sender address on a verified domain in Resend |
+| `CALLSIGHT_RESEND_API_KEY` | Resend API key for invitation delivery over HTTPS (recommended) |
+| `CALLSIGHT_SMTP_PORT`, `CALLSIGHT_SMTP_USERNAME`, `CALLSIGHT_SMTP_PASSWORD`, `CALLSIGHT_SMTP_STARTTLS` | optional SMTP connection settings |
+| `CALLSIGHT_SMTP_HOST` | Optional SMTP fallback if not using the Resend API |
 | Optional: `CALLSIGHT_RETENTION_DAYS` | delete calls older than N days |
 
 TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or point
@@ -25,13 +30,20 @@ TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or 
 
 ## 2. Start
 
+Set the Google OAuth credentials, `CALLSIGHT_SUPER_ADMIN_EMAILS`, `CALLSIGHT_RESEND_API_KEY` and
+`CALLSIGHT_SMTP_FROM` before starting the stack. Sign in with an allowlisted Google account and use
+*Platform administration* to create
+workspaces and invite their first members. Invitees accept their email link, then sign in through
+Google with the same address. Email is only used for invitation delivery.
+
+For Resend, set `CALLSIGHT_RESEND_API_KEY` to your API key and `CALLSIGHT_SMTP_FROM` to a sender
+address on a verified domain. Invitations use Resend's HTTPS API, avoiding SMTP egress requirements.
+SMTP remains available as a fallback when no Resend API key is configured. See
+[Resend's send email API](https://resend.com/docs/api-reference/emails/send-email).
+
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec api \
-  python -m callsight.admin allow-domain --org acme --domain acme.com   # with SSO
-# then make yourself an admin, to manage keys and admins from Settings → Access:
-#   ... exec api python -m callsight.admin grant-admin --org acme --email you@acme.com
-# or, without SSO: ... exec api python -m callsight.admin create-key --org acme --name alice --admin
+# API keys remain available for scripts and integrations.
 ```
 
 What the production override changes:

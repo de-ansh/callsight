@@ -49,22 +49,14 @@ def test_scoped_key_permissions_and_expiry(client, org):
     assert listed["expired"] and "key" not in listed and "key_hash" not in listed
 
 
-def test_browser_key_session_does_not_store_the_key_and_stops_on_revocation(client):
+def test_api_keys_cannot_be_used_for_browser_sign_in(client):
     made = client.post("/v1/keys", json={"name": "browser", "purpose": "workspace"}).json()
     scoped = client.post("/v1/keys", json={"name": "reader", "purpose": "read"}).json()
     browser = TestClient(app)
     header = {"authorization": f"Bearer {made['key']}"}
-    assert browser.post("/auth/key", headers=header).status_code == 403
-    assert browser.post("/auth/key", headers={**CSRF, "authorization": f"Bearer {scoped['key']}"}).status_code == 403
-    response = browser.post("/auth/key", headers={**header, **CSRF})
-    assert response.status_code == 204
-    assert "httponly" in response.headers["set-cookie"].lower()
-    assert made["key"] not in response.headers["set-cookie"]
-    assert browser.get("/auth/me").json()["subject"] == f"api-key:{made['id']}"
-    assert browser.post("/v1/analyze", json={"transcript": TRANSCRIPT}).status_code == 403
-    assert browser.post("/v1/analyze", json={"transcript": TRANSCRIPT}, headers=CSRF).status_code == 200
-    assert client.delete(f"/v1/keys/{made['id']}").status_code == 204
-    assert browser.get("/auth/me").status_code == 401
+    assert browser.post("/auth/key", headers=header).status_code == 404
+    assert browser.post("/auth/key", headers={**CSRF, "authorization": f"Bearer {scoped['key']}"}).status_code == 404
+    assert browser.post("/auth/key", headers={**header, **CSRF}).status_code == 404
 
 
 def test_equal_key_names_do_not_share_comment_ownership(client, org):

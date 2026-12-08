@@ -15,13 +15,13 @@ from minio.error import MinioException
 from starlette.middleware.sessions import SessionMiddleware
 from urllib3.exceptions import HTTPError as Urllib3Error
 
-from . import __version__, auth, sso
+from . import __version__, auth, email_auth, sso
 from .config import Settings
 from .deps import require_admin, require_ingest, require_key  # re-exported for test overrides
 from .migrate import migrate
 from .providers.gemini_llm import gemini_embed  # re-exported for test overrides
 from .providers.ollama_llm import ollama_embed  # re-exported for test overrides
-from .routers import analytics, calls, connectors, deals, health, imports, reviews, settings
+from .routers import analytics, calls, connectors, deals, health, imports, platform as platform_admin, reviews, settings
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # about 8 hours of 128 kbps mp3
 MAX_BODY_BYTES = 10 * 1024 * 1024  # every other request; a long call's transcript is well under 1 MB
@@ -109,6 +109,8 @@ app.add_middleware(
 )
 
 app.include_router(sso.router)
+app.include_router(email_auth.router)
+app.include_router(platform_admin.router)
 app.include_router(health.router)
 app.include_router(calls.router)
 app.include_router(deals.router)
@@ -119,7 +121,7 @@ app.include_router(settings.router)
 app.include_router(connectors.router)
 
 log = logging.getLogger("callsight.api")
-if sso.enabled(_startup_settings) and not _startup_settings.secret_key:
+if (sso.enabled(_startup_settings) or _startup_settings.super_admin_emails) and not _startup_settings.secret_key:
     log.warning("CALLSIGHT_SECRET_KEY is not set: sign-in sessions will end whenever the API restarts")
 
 

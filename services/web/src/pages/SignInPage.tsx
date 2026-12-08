@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiUrl } from "../api/client";
 import { api } from "../api/endpoints";
@@ -7,13 +7,11 @@ import { useAuth } from "../context/AuthContext";
 import type { AuthConfig } from "../types/api";
 
 export function SignInPage() {
-  const { me, authError, signInWithKey, clearAuthError } = useAuth();
+  const { me, authError } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-
-  const [ssoConfig, setSsoConfig] = useState<AuthConfig>({ sso: false, google: false });
-  const [keyInput, setKeyInput] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [ssoConfig, setSsoConfig] = useState<AuthConfig | null>(null);
+  const [configFailed, setConfigFailed] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,75 +25,50 @@ export function SignInPage() {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
-    if (me) {
-      navigate("/", { replace: true });
-    }
+    if (me) navigate(me.super_admin ? "/platform" : "/", { replace: true });
   }, [me, navigate]);
 
   useEffect(() => {
-    void api.authConfig().then(setSsoConfig);
+    let active = true;
+    void api.authConfig().then(
+      (config) => { if (active) setSsoConfig(config); },
+      () => { if (active) setConfigFailed(true); },
+    );
+    return () => { active = false; };
   }, []);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setUrlError(null);
-    clearAuthError();
-    setBusy(true);
-    try {
-      await signInWithKey(keyInput);
-    } finally {
-      setBusy(false);
-      setKeyInput("");
-    }
-  };
-
   const reason = urlError || authError;
+  const provider = ssoConfig?.google ? "Google" : "your single sign-on provider";
 
   return (
     <div className="signin-wrap">
-      <section className="panel signin-card">
-        <img className="signin-emblem" src={replayCueMark} alt="" width="44" height="44" />
-        <h1 style={{ textAlign: "center", fontSize: 21, marginBottom: 14 }}>Sign in to ReplayCue</h1>
-        {reason && (
-          <p className="error" style={{ textAlign: "center" }}>
-            {reason}
-          </p>
-        )}
-        {ssoConfig.sso && (
+      <section className="panel signin-card" aria-labelledby="signin-title">
+        <header className="signin-header">
+          <img className="signin-emblem" src={replayCueMark} alt="" width="44" height="44" />
+          <h1 id="signin-title">Sign in to ReplayCue</h1>
+          <p>Choose the account that has access.</p>
+        </header>
+        {reason && <p className="error signin-message" role="alert">{reason}</p>}
+        {ssoConfig?.sso ? (
           <>
-            <a className="btn primary" href={apiUrl("/auth/login")} style={{ width: "100%" }}>
-              {ssoConfig.google ? "Sign in with Google" : "Sign in with SSO"}
+            <a className="btn primary signin-continue" href={apiUrl("/auth/login")} aria-describedby="signin-account-guide">
+              {ssoConfig.google ? "Continue with Google" : "Continue with SSO"}
             </a>
-            <p className="help" style={{ textAlign: "center" }}>
-              Use your company account. Your email domain must be enabled by an administrator.
+            <p className="signin-account-help" id="signin-account-guide">
+              Joining a workspace? Use the account that received your invitation.
             </p>
-            <div className="divider-text">Or use an API key</div>
+            <details className="signin-help">
+              <summary>Trouble signing in?</summary>
+              <p>Check which email address you selected in {provider}. If you were invited to a workspace, open your invitation first. If you still can’t sign in, contact whoever invited you.</p>
+            </details>
           </>
+        ) : configFailed ? (
+          <p className="error signin-message" role="alert">Couldn’t load sign-in. Refresh the page to try again.</p>
+        ) : ssoConfig ? (
+          <p className="signin-message" role="status">Sign-in isn’t configured. Contact whoever gave you access.</p>
+        ) : (
+          <p className="signin-message" role="status">Loading sign-in options…</p>
         )}
-        <form onSubmit={handleSubmit}>
-          <label htmlFor="apikey">API key</label>
-          <input
-            type="password"
-            id="apikey"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="cs_…"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            autoFocus={!ssoConfig.sso}
-          />
-          <p className="help">Use a workspace sign-in key from your administrator.</p>
-          <div style={{ marginTop: 14 }}>
-            <button
-              className={ssoConfig.sso ? "btn" : "btn primary"}
-              style={{ width: "100%" }}
-              type="submit"
-              disabled={busy}
-            >
-              Continue with key
-            </button>
-          </div>
-        </form>
       </section>
     </div>
   );

@@ -18,6 +18,9 @@ import type {
   ImportPage,
   HealthResponse,
   OrgSettings,
+  PlatformOrg,
+  PlatformInvitation,
+  PlatformAuditEntry,
   ReviewInbox,
   ReviewUpdate,
   ReviewView,
@@ -40,9 +43,32 @@ export const api = {
 
   me: () => apiFetch<AuthMe>("/auth/me"),
 
-  signInWithKey: (key: string) => apiFetch<void>("/auth/key", {
-    method: "POST", headers: { authorization: `Bearer ${key}` },
+  platformMe: () => apiFetch<AuthMe>("/auth/platform-me"),
+
+  acceptInvitation: (token: string) => apiFetch<{ accepted: boolean }>("/auth/invitations/accept", {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ token }),
   }),
+
+  platformOrgs: () => apiFetch<PlatformOrg[]>("/v1/platform/orgs"),
+
+  createPlatformOrg: (name: string) => apiFetch<PlatformOrg>("/v1/platform/orgs", {
+    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ name }),
+  }),
+
+  platformInvitations: (orgId: string) => apiFetch<PlatformInvitation[]>(
+    `/v1/platform/invitations?org_id=${encodeURIComponent(orgId)}`,
+  ),
+
+  createPlatformInvitation: (payload: { org_id: string; email: string; role: "member" | "admin" }) =>
+    apiFetch<Pick<PlatformInvitation, "id" | "email" | "role" | "expires_at">>("/v1/platform/invitations", {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(payload),
+    }),
+
+  revokePlatformInvitation: (id: string) => apiFetch<void>(`/v1/platform/invitations/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  }),
+
+  platformAudit: () => apiFetch<PlatformAuditEntry[]>("/v1/platform/audit"),
 
   logout: () => apiFetch<void>("/auth/logout", { method: "POST" }),
 

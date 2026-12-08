@@ -16,8 +16,34 @@ export interface AuthMe {
   org_id: string | null;
   admin: boolean;
   semantic_search: boolean;
+  super_admin?: boolean;
   subject?: string;
   key_purpose?: ApiKeyPurpose;
+}
+
+export interface PlatformOrg {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface PlatformInvitation {
+  id: string;
+  email: string;
+  role: "member" | "admin";
+  invited_by: string;
+  created_at: string;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface PlatformAuditEntry {
+  actor_email: string;
+  action: string;
+  target: string | null;
+  details: Record<string, unknown>;
+  at: string;
 }
 
 export interface EvidenceItem {
