@@ -67,6 +67,13 @@ services:
       CALLSIGHT_GOOGLE_CLIENT_SECRET: ${CALLSIGHT_GOOGLE_CLIENT_SECRET:-}
       CALLSIGHT_MEET_POLL_S: ${CALLSIGHT_MEET_POLL_S:-300}
       CALLSIGHT_CORS_ORIGINS: ${CALLSIGHT_CORS_ORIGINS:-}
+      CALLSIGHT_SUPER_ADMIN_EMAILS: ${CALLSIGHT_SUPER_ADMIN_EMAILS:-}
+      CALLSIGHT_SMTP_HOST: ${CALLSIGHT_SMTP_HOST:-}
+      CALLSIGHT_SMTP_PORT: ${CALLSIGHT_SMTP_PORT:-587}
+      CALLSIGHT_SMTP_USERNAME: ${CALLSIGHT_SMTP_USERNAME:-}
+      CALLSIGHT_SMTP_PASSWORD: ${CALLSIGHT_SMTP_PASSWORD:-}
+      CALLSIGHT_SMTP_FROM: ${CALLSIGHT_SMTP_FROM:-}
+      CALLSIGHT_SMTP_STARTTLS: ${CALLSIGHT_SMTP_STARTTLS:-true}
     depends_on: &callsight-deps
       db:
         condition: service_healthy
@@ -86,7 +93,15 @@ services:
       context: .
       dockerfile: services/api/Dockerfile
     command: ["python", "-m", "callsight.worker"]
-    environment: *callsight-env
+    environment:
+      <<: *callsight-env
+      CALLSIGHT_SUPER_ADMIN_EMAILS: ""
+      CALLSIGHT_SMTP_HOST: ""
+      CALLSIGHT_SMTP_PORT: 587
+      CALLSIGHT_SMTP_USERNAME: ""
+      CALLSIGHT_SMTP_PASSWORD: ""
+      CALLSIGHT_SMTP_FROM: ""
+      CALLSIGHT_SMTP_STARTTLS: "true"
     depends_on: *callsight-deps
     volumes:
       - whisper-cache:/home/appuser/.cache

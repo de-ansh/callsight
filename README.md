@@ -132,20 +132,26 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
   (Secure when `CALLSIGHT_PUBLIC_URL` is https, which it must be in production).
   `disallow-domain` ends that domain's sessions immediately. API keys keep working for
   scripts and integrations.
+- **Email sign-in and invitations.** Configure `CALLSIGHT_SUPER_ADMIN_EMAILS` and SMTP settings to
+  enable passwordless one-time sign-in links. Platform administrators can create workspaces and
+  invite members or workspace admins from *Platform administration*. Invitation links expire after
+  7 days; sign-in links expire after 15 minutes and work once. Email responses do not reveal whether
+  an address has access. This is the no-SSO path for human users; API keys remain for automation.
+  See [deployment](docs/deployment.md) for the required environment variables.
 - **Organizations and keys.** Every API key belongs to one organization. Keys are stored as
   SHA-256 hashes, shown once, and can be revoked from *Settings → Access* or with
   `python -m callsight.admin revoke-key --org acme --name alice`. Choose a purpose in Settings
   or use `--purpose workspace|import|read|export` on the CLI. New keys expire after 30 days by
   default; set `--expires-in-days` from 1 to 365. Existing keys keep working until revoked.
   Import keys can submit calls, read keys can browse calls, export keys can download CSV, and
-  workspace keys can sign into the app. An admin is a separate role and can only be assigned to
-  a workspace key.
+  workspace keys provide full API access. Browser users sign in with OIDC or email links. Workspace
+  admins can be assigned to an API key or invited by email with the admin role.
 - **Admins.** Admins manage access from *Settings → Access*: create and revoke API keys, remove
   sign-in domains, and make other signed-in people admins. Everyone else sees it read-only.
-  Create the first admin on the server, with an admin key
+  Create the first admin through a platform invitation, with an admin key
   (`create-key --org acme --name alice --admin`) or an SSO email
   (`grant-admin --org acme --email alice@acme.com`). Adding a sign-in domain stays on the
-  server (`allow-domain`), because a domain decides who joins. Members can review and manage
+  server (`allow-domain`), because a domain decides who can auto-join. Members can review and manage
   calls. Deleting calls, bulk re-analysis, CSV export, and audit-log access require an admin or
   a purpose-scoped export key for CSV.
 - **Audit log.** Creating or reading a call, playing its recording, and every access change

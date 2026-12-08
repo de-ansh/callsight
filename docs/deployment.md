@@ -17,7 +17,10 @@ Set in `.env` (Compose refuses to start the production stack until these are set
 | `POSTGRES_PASSWORD`, `MINIO_ROOT_PASSWORD` | long random values (`openssl rand -hex 24`) |
 | `CALLSIGHT_SECRET_KEY` | `openssl rand -hex 32`. Signs sessions and recording links; keep it stable |
 | `CALLSIGHT_PUBLIC_URL` | the https URL people use, e.g. `https://calls.example.com` |
-| Optional: `CALLSIGHT_OIDC_*` | single sign-on, see the README |
+| `CALLSIGHT_SUPER_ADMIN_EMAILS` | comma-separated email allowlist for platform administrators |
+| `CALLSIGHT_SMTP_HOST`, `CALLSIGHT_SMTP_FROM` | SMTP server and sender address for sign-in and invitations |
+| `CALLSIGHT_SMTP_PORT`, `CALLSIGHT_SMTP_USERNAME`, `CALLSIGHT_SMTP_PASSWORD`, `CALLSIGHT_SMTP_STARTTLS` | optional SMTP connection settings |
+| Optional: `CALLSIGHT_OIDC_*` | single sign-on; email invitations can be used alongside it |
 | Optional: `CALLSIGHT_RETENTION_DAYS` | delete calls older than N days |
 
 TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or point
@@ -25,13 +28,16 @@ TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or 
 
 ## 2. Start
 
+Set `CALLSIGHT_SUPER_ADMIN_EMAILS` and the SMTP settings in `.env` before starting the stack to
+enable the first platform administrator and email invitations. Sign in with that address and use
+*Platform administration* to create workspaces and invite their first members.
+
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Optional: allow automatic OIDC enrollment for a company domain.
 docker compose -f docker-compose.yml -f docker-compose.prod.yml exec api \
-  python -m callsight.admin allow-domain --org acme --domain acme.com   # with SSO
-# then make yourself an admin, to manage keys and admins from Settings → Access:
-#   ... exec api python -m callsight.admin grant-admin --org acme --email you@acme.com
-# or, without SSO: ... exec api python -m callsight.admin create-key --org acme --name alice --admin
+  python -m callsight.admin allow-domain --org acme --domain acme.com
+# API keys remain available for scripts and integrations.
 ```
 
 What the production override changes:

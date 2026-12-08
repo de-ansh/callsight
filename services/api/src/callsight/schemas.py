@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
@@ -86,6 +86,24 @@ class KeyCreate(BaseModel):
 
 class AdminGrant(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+
+class EmailLoginRequest(BaseModel):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+
+class EmailTokenRequest(BaseModel):
+    token: Annotated[str, StringConstraints(min_length=32, max_length=256)]
+
+
+class PlatformOrgCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+
+
+class PlatformInvitationCreate(BaseModel):
+    org_id: UUID
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+    role: Literal["member", "admin"] = "member"
 
 
 class GeminiSettingsIn(BaseModel):

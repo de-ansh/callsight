@@ -9,7 +9,7 @@ const KEY_PURPOSES = {
   import: { label: "Import calls", help: "Submit audio or transcripts without access to workspace calls." },
   read: { label: "Read calls", help: "Read calls and recordings and query call analytics." },
   export: { label: "Export CSV", help: "Download workspace calls and insights as CSV." },
-  workspace: { label: "Workspace sign-in", help: "Sign in to the app as a member. Admins should use SSO or a server-issued admin key." },
+  workspace: { label: "Workspace API access", help: "Full workspace access for scripts and integrations. People sign in with SSO or an emailed link." },
 } satisfies Record<ApiKeyPurpose, { label: string; help: string }>;
 
 export function AccessCard() {
@@ -264,7 +264,7 @@ export function AccessCard() {
               </table>
             </div>
           ) : (
-            <p className="meta">None. People can only use API keys.</p>
+            <p className="meta">No email domains are enabled. People can join by invitation or use an API key for integrations.</p>
           )}
 
           <h2 style={{ marginTop: 16 }}>Admins who sign in</h2>

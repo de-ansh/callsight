@@ -199,7 +199,11 @@ def access_overview(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any]:
             "SELECT domain, created_at FROM org_domains WHERE org_id = %s ORDER BY domain", (org_id,)
         ).fetchall(),
         "admins": conn.execute(
-            "SELECT email, created_at FROM org_admins WHERE org_id = %s ORDER BY email", (org_id,)
+            "SELECT email, min(created_at) AS created_at FROM ("
+            " SELECT email, created_at FROM org_admins WHERE org_id = %s"
+            " UNION ALL"
+            " SELECT email, created_at FROM workspace_members WHERE org_id = %s AND role = 'admin' AND revoked_at IS NULL"
+            ") AS workspace_admins GROUP BY email ORDER BY email", (org_id, org_id)
         ).fetchall(),
         "sign_ins": conn.execute(
             "SELECT target AS email, max(at) AS last_sign_in, count(*) AS sign_ins FROM audit_log"
@@ -207,6 +211,161 @@ def access_overview(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any]:
             (org_id,),
         ).fetchall(),
     }
+
+
+def workspace_member_role(conn: psycopg.Connection, org_id: UUID, email: str) -> str | None:
+    row = conn.execute(
+        "SELECT role FROM workspace_members WHERE org_id = %s AND email = %s AND revoked_at IS NULL",
+        (org_id, email.lower()),
+    ).fetchone()
+    return row["role"] if row else None
+
+
+def workspace_memberships(conn: psycopg.Connection, email: str) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT m.org_id, o.name, m.role FROM workspace_members m JOIN orgs o ON o.id = m.org_id"
+        " WHERE m.email = %s AND m.revoked_at IS NULL ORDER BY o.name",
+        (email.lower(),),
+    ).fetchall()
+
+
+def can_send_email_login(conn: psycopg.Connection, email: str) -> bool:
+    # Serialize requests for one address so simultaneous requests cannot bypass the limit.
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"email-login:{email.lower()}",))
+    conn.execute("DELETE FROM email_login_tokens WHERE expires_at < now() - interval '1 day'")
+    row = conn.execute(
+        "SELECT count(*) AS n FROM email_login_tokens WHERE email = %s"
+        " AND created_at > now() - interval '1 hour'",
+        (email.lower(),),
+    ).fetchone()
+    return row["n"] < 5
+
+
+def create_email_login_token(
+    conn: psycopg.Connection, email: str, org_id: UUID | None, platform_admin: bool, token_hash: str,
+) -> None:
+    conn.execute(
+        "INSERT INTO email_login_tokens (token_hash, email, org_id, platform_admin, expires_at)"
+        " VALUES (%s, %s, %s, %s, now() + interval '15 minutes')",
+        (token_hash, email.lower(), org_id, platform_admin),
+    )
+
+
+def consume_email_login_token(conn: psycopg.Connection, token_hash: str) -> dict[str, Any] | None:
+    return conn.execute(
+        "UPDATE email_login_tokens SET used_at = now() WHERE token_hash = %s AND used_at IS NULL"
+        " AND expires_at > now() RETURNING email, org_id, platform_admin",
+        (token_hash,),
+    ).fetchone()
+
+
+def revoke_email_login_token(conn: psycopg.Connection, token_hash: str) -> None:
+    conn.execute("DELETE FROM email_login_tokens WHERE token_hash = %s AND used_at IS NULL", (token_hash,))
+
+
+def platform_orgs(conn: psycopg.Connection) -> list[dict[str, Any]]:
+    return conn.execute("SELECT id, name, created_at FROM orgs ORDER BY name").fetchall()
+
+
+def platform_audit(conn: psycopg.Connection, actor_email: str, action: str, target: str | None = None,
+                   details: dict[str, Any] | None = None) -> None:
+    conn.execute(
+        "INSERT INTO platform_audit_log (actor_email, action, target, details) VALUES (%s, %s, %s, %s)",
+        (actor_email, action, target, Jsonb(details or {})),
+    )
+
+
+def platform_audit_entries(conn: psycopg.Connection, limit: int = 100) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT actor_email, action, target, details, at FROM platform_audit_log ORDER BY at DESC, id DESC LIMIT %s",
+        (limit,),
+    ).fetchall()
+
+
+def create_platform_org(conn: psycopg.Connection, name: str) -> dict[str, Any] | None:
+    with conn.transaction():
+        return conn.execute(
+            "INSERT INTO orgs (name) VALUES (%s) ON CONFLICT (name) DO NOTHING RETURNING id, name, created_at",
+            (name,),
+        ).fetchone()
+
+
+def create_workspace_invitation(
+    conn: psycopg.Connection, org_id: UUID, email: str, role: str, token_hash: str, actor: str,
+) -> dict[str, Any]:
+    with conn.transaction():
+        expired = conn.execute(
+            "UPDATE workspace_invitations SET revoked_at = now() WHERE org_id = %s AND email = %s"
+            " AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= now()",
+            (org_id, email.lower()),
+        ).rowcount
+        if expired:
+            conn.execute(
+                "INSERT INTO audit_log (org_id, actor, action, target, details)"
+                " VALUES (%s, %s, 'member.invitation_expire', %s, %s)",
+                (org_id, actor, email.lower(), Jsonb({"count": expired})),
+            )
+        row = conn.execute(
+            "INSERT INTO workspace_invitations (org_id, email, role, token_hash, invited_by, expires_at)"
+            " VALUES (%s, %s, %s, %s, %s, now() + interval '7 days')"
+            " RETURNING id, org_id, email, role, expires_at",
+            (org_id, email.lower(), role, token_hash, actor),
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO audit_log (org_id, actor, action, target, details)"
+            " VALUES (%s, %s, 'member.invite', %s, %s)",
+            (org_id, actor, email.lower(), Jsonb({"role": role, "invitation_id": str(row["id"])})),
+        )
+        return row
+
+
+def platform_invitations(conn: psycopg.Connection, org_id: UUID) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT id, email, role, invited_by, created_at, expires_at, accepted_at, revoked_at"
+        " FROM workspace_invitations WHERE org_id = %s ORDER BY created_at DESC LIMIT 100",
+        (org_id,),
+    ).fetchall()
+
+
+def revoke_workspace_invitation(conn: psycopg.Connection, invitation_id: UUID, actor: str) -> dict[str, Any] | None:
+    with conn.transaction():
+        row = conn.execute(
+            "UPDATE workspace_invitations SET revoked_at = now() WHERE id = %s AND accepted_at IS NULL"
+            " AND revoked_at IS NULL RETURNING org_id, email",
+            (invitation_id,),
+        ).fetchone()
+        if row:
+            conn.execute(
+                "INSERT INTO audit_log (org_id, actor, action, target)"
+                " VALUES (%s, %s, 'member.invitation_revoke', %s)",
+                (row["org_id"], actor, row["email"]),
+            )
+        return row
+
+
+def accept_workspace_invitation(conn: psycopg.Connection, token_hash: str) -> dict[str, Any] | None:
+    with conn.transaction():
+        invitation = conn.execute(
+            "UPDATE workspace_invitations SET accepted_at = now() WHERE token_hash = %s"
+            " AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()"
+            " RETURNING id, org_id, email, role, invited_by",
+            (token_hash,),
+        ).fetchone()
+        if not invitation:
+            return None
+        conn.execute(
+            "INSERT INTO workspace_members (org_id, email, role, invited_by) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (org_id, email) DO UPDATE SET role = EXCLUDED.role, invited_by = EXCLUDED.invited_by,"
+            " created_at = now(), revoked_at = NULL",
+            (invitation["org_id"], invitation["email"], invitation["role"], invitation["invited_by"]),
+        )
+        conn.execute(
+            "INSERT INTO audit_log (org_id, actor, action, target, details)"
+            " VALUES (%s, %s, 'member.accept', %s, %s)",
+            (invitation["org_id"], f"user:{invitation['email']}", invitation["email"],
+             Jsonb({"invitation_id": str(invitation["id"]), "role": invitation["role"]})),
+        )
+        return invitation
 
 
 def list_audit(conn: psycopg.Connection, org_id: UUID, limit: int, offset: int) -> list[dict[str, Any]]:
