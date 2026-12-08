@@ -268,7 +268,7 @@ def test_admin_removes_only_their_own_domains(provider, domain):
     with store.connect(DB_URL) as conn:
         assert auth.org_for_email(conn, f"x@{other_domain}") is not None
     assert boss.delete(f"/v1/domains/{domain.upper()}").status_code == 204
-    assert browser.get("/auth/me").status_code == 401  # their session ended at once
+    assert browser.get("/auth/me").status_code == 200  # an invitation, not a domain allowlist, grants access
     assert boss.post(f"/v1/domains/{domain}").status_code == 405  # adding stays on the command line
 
 
