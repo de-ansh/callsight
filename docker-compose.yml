@@ -74,6 +74,7 @@ services:
       CALLSIGHT_SMTP_PASSWORD: ${CALLSIGHT_SMTP_PASSWORD:-}
       CALLSIGHT_SMTP_FROM: ${CALLSIGHT_SMTP_FROM:-}
       CALLSIGHT_SMTP_STARTTLS: ${CALLSIGHT_SMTP_STARTTLS:-true}
+      CALLSIGHT_RESEND_API_KEY: ${CALLSIGHT_RESEND_API_KEY:-}
     depends_on: &callsight-deps
       db:
         condition: service_healthy
@@ -102,6 +103,7 @@ services:
       CALLSIGHT_SMTP_PASSWORD: ""
       CALLSIGHT_SMTP_FROM: ""
       CALLSIGHT_SMTP_STARTTLS: "true"
+      CALLSIGHT_RESEND_API_KEY: ""
     depends_on: *callsight-deps
     volumes:
       - whisper-cache:/home/appuser/.cache
