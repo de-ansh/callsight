@@ -10,7 +10,8 @@ export function SignInPage() {
   const { me, authError } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const [ssoConfig, setSsoConfig] = useState<AuthConfig>({ sso: false, google: false });
+  const [ssoConfig, setSsoConfig] = useState<AuthConfig | null>(null);
+  const [configFailed, setConfigFailed] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,28 +29,45 @@ export function SignInPage() {
   }, [me, navigate]);
 
   useEffect(() => {
-    void api.authConfig().then(setSsoConfig);
+    let active = true;
+    void api.authConfig().then(
+      (config) => { if (active) setSsoConfig(config); },
+      () => { if (active) setConfigFailed(true); },
+    );
+    return () => { active = false; };
   }, []);
 
   const reason = urlError || authError;
+  const provider = ssoConfig?.google ? "Google" : "your single sign-on provider";
 
   return (
     <div className="signin-wrap">
-      <section className="panel signin-card">
-        <img className="signin-emblem" src={replayCueMark} alt="" width="44" height="44" />
-        <h1 style={{ textAlign: "center", fontSize: 21, marginBottom: 14 }}>Sign in to ReplayCue</h1>
-        {reason && <p className="error" style={{ textAlign: "center" }}>{reason}</p>}
-        {ssoConfig.sso ? (
+      <section className="panel signin-card" aria-labelledby="signin-title">
+        <header className="signin-header">
+          <img className="signin-emblem" src={replayCueMark} alt="" width="44" height="44" />
+          <h1 id="signin-title">Sign in to ReplayCue</h1>
+          <p>Choose the account that has access.</p>
+        </header>
+        {reason && <p className="error signin-message" role="alert">{reason}</p>}
+        {ssoConfig?.sso ? (
           <>
-            <a className="btn primary" href={apiUrl("/auth/login")} style={{ width: "100%" }}>
-              {ssoConfig.google ? "Sign in with Google" : "Sign in with SSO"}
+            <a className="btn primary signin-continue" href={apiUrl("/auth/login")} aria-describedby="signin-account-guide">
+              {ssoConfig.google ? "Continue with Google" : "Continue with SSO"}
             </a>
-            <p className="help" style={{ textAlign: "center" }}>
-              Use the Google account address that received your workspace invitation.
+            <p className="signin-account-help" id="signin-account-guide">
+              Joining a workspace? Use the account that received your invitation.
             </p>
+            <details className="signin-help">
+              <summary>Trouble signing in?</summary>
+              <p>Check which email address you selected in {provider}. If you were invited to a workspace, open your invitation first. If you still can’t sign in, contact whoever invited you.</p>
+            </details>
           </>
+        ) : configFailed ? (
+          <p className="error signin-message" role="alert">Couldn’t load sign-in. Refresh the page to try again.</p>
+        ) : ssoConfig ? (
+          <p className="signin-message" role="status">Sign-in isn’t configured. Contact whoever gave you access.</p>
         ) : (
-          <p className="help" role="status">Google sign-in is not configured. Ask your ReplayCue administrator for help.</p>
+          <p className="signin-message" role="status">Loading sign-in options…</p>
         )}
       </section>
     </div>

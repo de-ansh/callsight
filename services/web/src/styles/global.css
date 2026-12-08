@@ -1685,16 +1685,22 @@ button.link {
 
 .signin-card {
   width: 100%;
-  max-width: 420px;
-  padding: 28px;
+  max-width: 432px;
+  padding: clamp(20px, 6vw, 32px);
+  border-top: 3px solid var(--accent);
 }
 
-.signin-emblem {
-  width: 44px;
-  height: 44px;
-  margin: 0 auto 14px;
-  display: block;
-}
+.signin-header { margin-bottom: 22px; }
+.signin-emblem { display: block; width: 44px; height: 44px; margin-bottom: 16px; }
+.signin-header h1 { margin: 0; font-size: clamp(21px, 5vw, 27px); letter-spacing: -.035em; line-height: 1.2; }
+.signin-header p { margin: 7px 0 0; color: var(--muted); }
+.signin-card .signin-continue { width: 100%; justify-content: center; min-height: 44px; }
+.signin-message { margin: 12px 0; }
+.signin-account-help, .signin-help p { color: var(--muted); font-size: 13px; }
+.signin-account-help { margin: 12px 0 16px; }
+.signin-help { border-top: 1px solid var(--line); }
+.signin-help summary { display: list-item; padding: 11px 0; min-height: 44px; cursor: pointer; color: var(--accent-light); font-weight: 650; }
+.signin-help p { margin: 0; }
 
 .divider-text {
   display: flex;
