@@ -7,14 +7,15 @@ import { useAuth } from "../context/AuthContext";
 import type { AuthConfig } from "../types/api";
 
 export function SignInPage() {
-  const { me, authError, signInWithKey, clearAuthError } = useAuth();
+  const { me, authError, requestEmailLogin, clearAuthError } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const [ssoConfig, setSsoConfig] = useState<AuthConfig>({ sso: false, google: false });
-  const [keyInput, setKeyInput] = useState("");
+  const [ssoConfig, setSsoConfig] = useState<AuthConfig>({ sso: false, google: false, email: false });
+  const [emailInput, setEmailInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [linkSent, setLinkSent] = useState(false);
 
   useEffect(() => {
     const err = searchParams.get("error");
@@ -28,7 +29,7 @@ export function SignInPage() {
 
   useEffect(() => {
     if (me) {
-      navigate("/", { replace: true });
+      navigate(me.super_admin ? "/platform" : "/", { replace: true });
     }
   }, [me, navigate]);
 
@@ -39,13 +40,16 @@ export function SignInPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setUrlError(null);
+    setLinkSent(false);
     clearAuthError();
     setBusy(true);
     try {
-      await signInWithKey(keyInput);
+      await requestEmailLogin(emailInput);
+      setLinkSent(true);
+    } catch {
+      // The auth provider exposes a user-safe error message through authError.
     } finally {
       setBusy(false);
-      setKeyInput("");
     }
   };
 
@@ -69,33 +73,34 @@ export function SignInPage() {
             <p className="help" style={{ textAlign: "center" }}>
               Use your company account. Your email domain must be enabled by an administrator.
             </p>
-            <div className="divider-text">Or use an API key</div>
+            {ssoConfig.email && <div className="divider-text">Or get a sign-in link by email</div>}
           </>
         )}
-        <form onSubmit={handleSubmit}>
-          <label htmlFor="apikey">API key</label>
-          <input
-            type="password"
-            id="apikey"
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="cs_…"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            autoFocus={!ssoConfig.sso}
-          />
-          <p className="help">Use a workspace sign-in key from your administrator.</p>
-          <div style={{ marginTop: 14 }}>
-            <button
-              className={ssoConfig.sso ? "btn" : "btn primary"}
-              style={{ width: "100%" }}
-              type="submit"
-              disabled={busy}
-            >
-              Continue with key
-            </button>
-          </div>
-        </form>
+        {ssoConfig.email ? (
+          <form onSubmit={handleSubmit}>
+            <label htmlFor="login-email">Work email</label>
+            <input
+              type="email"
+              id="login-email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              autoFocus={!ssoConfig.sso}
+              required
+            />
+            <p className="help">We’ll email a one-time sign-in link if this address is allowed.</p>
+            <div style={{ marginTop: 14 }}>
+              <button className={ssoConfig.sso ? "btn" : "btn primary"} style={{ width: "100%" }}
+                type="submit" disabled={busy || !emailInput.trim()}>
+                {busy ? "Sending…" : "Email me a sign-in link"}
+              </button>
+            </div>
+            {linkSent && <p className="success" role="status">If this address has access, a sign-in link will be sent.</p>}
+          </form>
+        ) : !ssoConfig.sso ? (
+          <p className="help" role="status">Sign-in is not configured yet. Ask your ReplayCue administrator to enable email delivery or SSO.</p>
+        ) : null}
       </section>
     </div>
   );

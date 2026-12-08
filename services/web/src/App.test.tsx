@@ -17,19 +17,22 @@ describe("ReplayCue React UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows sign-in form when unauthenticated and signs in with an API key", async () => {
+  it("requests a one-time email link and signs into the workspace", async () => {
     let session = false;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url === "/auth/key" && init?.method === "POST") {
-        session = new Headers(init.headers).get("authorization") === "Bearer cs_test_secret";
-        return new Response(null, { status: session ? 204 : 401 });
-      }
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
-      if (url === "/auth/config") return jsonResponse({ sso: false, google: false });
+      if (url === "/auth/config") return jsonResponse({ sso: false, google: false, email: true });
+      if (url === "/auth/email/request" && init?.method === "POST") {
+        return jsonResponse({ message: "If this address has access, a sign-in link will be sent." });
+      }
+      if (url === "/auth/email/verify" && init?.method === "POST") {
+        session = JSON.parse(String(init.body)).token === "abcdefghijklmnopqrstuvwxzy0123456789";
+        return session ? jsonResponse({ super_admin: false }) : jsonResponse({ detail: "Invalid link" }, 400);
+      }
       if (url === "/auth/me") {
         if (!session) return jsonResponse({ detail: "Unauthorized" }, 401);
-        return jsonResponse({ actor: "key:dev", org_id: "org-1", admin: true, semantic_search: false });
+        return jsonResponse({ actor: "user:dev@example.com", org_id: "org-1", admin: true, semantic_search: false });
       }
       if (url.startsWith("/v1/calls")) {
         return jsonResponse([
@@ -54,9 +57,12 @@ describe("ReplayCue React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
-    const input = screen.getByLabelText("API key");
-    await userEvent.type(input, "cs_test_secret");
-    await userEvent.click(screen.getByRole("button", { name: "Continue with key" }));
+    await userEvent.type(screen.getByLabelText("Work email"), "dev@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("If this address has access");
+
+    window.location.hash = "#/email-verify?token=abcdefghijklmnopqrstuvwxzy0123456789";
+    await userEvent.click(await screen.findByRole("button", { name: "Continue to ReplayCue" }));
 
     expect(await screen.findByRole("heading", { name: "Calls" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/overview");

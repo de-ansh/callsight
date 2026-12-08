@@ -18,6 +18,7 @@ from fastapi.responses import RedirectResponse, Response
 
 from . import auth, store
 from .config import GOOGLE_ISSUER, Settings
+from .mailer import enabled as email_enabled
 
 log = logging.getLogger("callsight.sso")
 SESSION_KEY = "session_token"
@@ -63,6 +64,9 @@ def _replace_session(request: Request, conn, org_id, **identity) -> None:
     old = request.session.get(SESSION_KEY)
     if old:
         auth.end_browser_session(conn, old)
+    old_platform = request.session.get("platform_session")
+    if old_platform:
+        auth.end_platform_session(conn, old_platform)
     token = auth.start_browser_session(conn, org_id, SESSION_HOURS, **identity)
     request.session.clear()
     request.session[SESSION_KEY] = token
@@ -92,7 +96,10 @@ def sign_in_with_key(request: Request) -> Response:
 @router.get("/auth/config")
 def config() -> dict:
     settings = Settings.from_env()
-    return {"sso": enabled(settings), "google": settings.oidc_issuer == GOOGLE_ISSUER}
+    return {
+        "sso": enabled(settings), "google": settings.oidc_issuer == GOOGLE_ISSUER,
+        "email": email_enabled(settings) and bool(settings.database_url),
+    }
 
 
 @router.get("/auth/login")
@@ -120,8 +127,12 @@ async def callback(request: Request):
     with store.connect(settings.database_url) as conn:
         org_id = auth.org_for_email(conn, email)
         if org_id is None:
+            memberships = store.workspace_memberships(conn, email)
+            if len(memberships) == 1:
+                org_id = memberships[0]["org_id"]
+        if org_id is None:
             log.info("sign-in refused for %s: domain not allowed", email)
-            return _back_to_ui(f"{email.rpartition('@')[2]} is not allowed to sign in. Ask your administrator.")
+            return _back_to_ui("This account is not linked to a workspace. Ask an administrator for an invitation.")
         store.audit(conn, org_id, f"user:{email}", "user.sign_in", email)
         _replace_session(request, conn, org_id, email=email)
     return RedirectResponse("/", status_code=303)
@@ -130,10 +141,15 @@ async def callback(request: Request):
 @router.post("/auth/logout", status_code=204)
 def logout(request: Request) -> Response:
     token = request.session.get(SESSION_KEY)
-    if token:
+    platform_token = request.session.get("platform_session")
+    if token or platform_token:
         if request.headers.get("x-callsight-csrf") != "1":
             raise HTTPException(status_code=403, detail="Missing X-Callsight-CSRF header")
-        with store.connect(Settings.from_env().database_url) as conn:
-            auth.end_browser_session(conn, token)
+        settings = Settings.from_env()
+        with store.connect(settings.database_url) as conn:
+            if token:
+                auth.end_browser_session(conn, token)
+            if platform_token:
+                auth.end_platform_session(conn, platform_token)
     request.session.clear()
     return Response(status_code=204)
