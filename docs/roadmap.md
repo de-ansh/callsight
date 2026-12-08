@@ -16,8 +16,9 @@
 
 ## Next
 
-- **Measure on real calls.** Every number so far comes from synthetic calls written to probe known
-  weaknesses. Labelled real calls (consented and anonymized) are the most useful contribution.
+- **Measure on real calls.** Start with the [first pilot runbook](first-pilot.md). The published
+  numbers come from synthetic calls. Use approved, de-identified real transcripts to check whether
+  ReplayCue saves review time without missing material findings.
 - **Try the Zoom and Google Meet connectors on real accounts.** Both are built from the vendors'
   documentation and tested only against fixtures ([connectors.md](connectors.md)). The HubSpot sync too. A dialer connector and Salesforce would follow.
 - **Analysis quality:** pricing recall (70%) and authority objections (75%) are the weakest numbers
