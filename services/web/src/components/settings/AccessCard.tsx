@@ -218,55 +218,6 @@ export function AccessCard() {
             </form>
           ))}
 
-          <h2 style={{ marginTop: 16 }}>Single sign-on domains</h2>
-          {overview.domains.length ? (
-            <div className="table-wrapper" role="region" tabIndex={0} aria-label="Single sign-on domains">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Domain</th>
-                    <th>Since</th>
-                    {isAdmin && <th />}
-                  </tr>
-                </thead>
-                <tbody>
-                  {overview.domains.map((d) => (
-                    <tr key={d.domain}>
-                      <td>{`@${d.domain}`}</td>
-                      <td>{fmtDay(d.created_at)}</td>
-                      {isAdmin && (
-                        <td>
-                          <button
-                            className="btn"
-                            type="button"
-                            aria-label={`Remove domain ${d.domain}`}
-                            onClick={() =>
-                              setConfirmState({
-                                title: `Remove @${d.domain}?`,
-                                message: `Stop sign-in for @${d.domain}? People signed in with it are signed out at once.`,
-                                confirmLabel: "Remove",
-                                danger: true,
-                                onConfirm: () =>
-                                  runAction(async () => {
-                                    await api.removeDomain(d.domain);
-                                    return `Removed @${d.domain}.`;
-                                  }),
-                              })
-                            }
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="meta">No email domains are enabled. People can join by invitation or use an API key for integrations.</p>
-          )}
-
           <h2 style={{ marginTop: 16 }}>Admins who sign in</h2>
           {overview.admins.length ? (
             <div className="table-wrapper" role="region" tabIndex={0} aria-label="Admins who sign in">
@@ -367,9 +318,7 @@ export function AccessCard() {
 
           <p className="help" style={{ marginTop: 12 }}>
             {isAdmin ? (
-              <>
-                Adding a sign-in domain stays on the server: <code>python -m callsight.admin allow-domain</code>.
-              </>
+              <>Workspace access is invitation-only. Members sign in with Google using their invited email address.</>
             ) : (
               <>
                 Only an admin can change access. The server operator can run{" "}

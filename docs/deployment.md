@@ -18,9 +18,9 @@ Set in `.env` (Compose refuses to start the production stack until these are set
 | `CALLSIGHT_SECRET_KEY` | `openssl rand -hex 32`. Signs sessions and recording links; keep it stable |
 | `CALLSIGHT_PUBLIC_URL` | the https URL people use, e.g. `https://calls.example.com` |
 | `CALLSIGHT_SUPER_ADMIN_EMAILS` | comma-separated email allowlist for platform administrators |
-| `CALLSIGHT_SMTP_HOST`, `CALLSIGHT_SMTP_FROM` | SMTP server and sender address for sign-in and invitations |
+| `CALLSIGHT_GOOGLE_CLIENT_ID`, `CALLSIGHT_GOOGLE_CLIENT_SECRET` | Google OAuth app for user and admin sign-in; add `/auth/callback` as an authorized redirect URI |
+| `CALLSIGHT_SMTP_HOST`, `CALLSIGHT_SMTP_FROM` | SMTP server and sender address for workspace invitations |
 | `CALLSIGHT_SMTP_PORT`, `CALLSIGHT_SMTP_USERNAME`, `CALLSIGHT_SMTP_PASSWORD`, `CALLSIGHT_SMTP_STARTTLS` | optional SMTP connection settings |
-| Optional: `CALLSIGHT_OIDC_*` | single sign-on; email invitations can be used alongside it |
 | Optional: `CALLSIGHT_RETENTION_DAYS` | delete calls older than N days |
 
 TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or point
@@ -28,15 +28,18 @@ TLS certificates go in `deploy/certs/` as `fullchain.pem` and `privkey.pem` (or 
 
 ## 2. Start
 
-Set `CALLSIGHT_SUPER_ADMIN_EMAILS` and the SMTP settings in `.env` before starting the stack to
-enable the first platform administrator and email invitations. Sign in with that address and use
-*Platform administration* to create workspaces and invite their first members.
+Set the Google OAuth credentials, `CALLSIGHT_SUPER_ADMIN_EMAILS` and SMTP settings before starting
+the stack. Sign in with an allowlisted Google account and use *Platform administration* to create
+workspaces and invite their first members. Invitees accept their email link, then sign in through
+Google with the same address. Email is only used for invitation delivery.
+
+For Resend SMTP, use `CALLSIGHT_SMTP_HOST=smtp.resend.com`, port `587`, username `resend`,
+`CALLSIGHT_SMTP_PASSWORD=<Resend API key>`, and `CALLSIGHT_SMTP_STARTTLS=true`. Set
+`CALLSIGHT_SMTP_FROM` to a sender address on a verified domain in Resend. Resend also supports
+these SMTP credentials and STARTTLS on port 587 ([Resend SMTP setup](https://resend.com/changelog/smtp-service)).
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Optional: allow automatic OIDC enrollment for a company domain.
-docker compose -f docker-compose.yml -f docker-compose.prod.yml exec api \
-  python -m callsight.admin allow-domain --org acme --domain acme.com
 # API keys remain available for scripts and integrations.
 ```
 

@@ -8,7 +8,6 @@ interface AuthContextValue {
   version: string;
   loading: boolean;
   authError: string | null;
-  requestEmailLogin: (email: string) => Promise<{ message: string }>;
   signOut: () => Promise<boolean>;
   handleAuthError: (err: unknown) => boolean;
   clearAuthError: () => void;
@@ -56,21 +55,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, [refreshMe]);
 
-  const requestEmailLogin = useCallback(
-    async (email: string) => {
-      try {
-        const result = await api.requestEmailLogin(email.trim());
-        setAuthError(null);
-        return result;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Could not request a sign-in link.";
-        setAuthError(message);
-        throw err;
-      }
-    },
-    [],
-  );
-
   const signOut = useCallback(async () => {
     try {
       await api.logout();
@@ -104,7 +88,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         version,
         loading,
         authError,
-        requestEmailLogin,
         signOut,
         handleAuthError,
         clearAuthError,

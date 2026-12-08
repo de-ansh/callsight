@@ -37,7 +37,7 @@ export const api = {
 
   authConfig: async (): Promise<AuthConfig> => {
     const res = await fetch(apiUrl("/auth/config"), { credentials: "include" });
-    if (!res.ok) return { sso: false, google: false, email: false };
+    if (!res.ok) return { sso: false, google: false };
     return res.json();
   },
 
@@ -45,15 +45,7 @@ export const api = {
 
   platformMe: () => apiFetch<AuthMe>("/auth/platform-me"),
 
-  requestEmailLogin: (email: string) => apiFetch<{ message: string }>("/auth/email/request", {
-    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ email }),
-  }),
-
-  verifyEmailLogin: (token: string) => apiFetch<{ super_admin: boolean }>("/auth/email/verify", {
-    method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ token }),
-  }),
-
-  acceptInvitation: (token: string) => apiFetch<{ super_admin: boolean }>("/auth/invitations/accept", {
+  acceptInvitation: (token: string) => apiFetch<{ accepted: boolean }>("/auth/invitations/accept", {
     method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ token }),
   }),
 

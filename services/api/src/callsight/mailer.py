@@ -1,4 +1,4 @@
-"""Small SMTP sender for account invitations and sign-in links."""
+"""Small SMTP sender for workspace invitations."""
 
 from __future__ import annotations
 

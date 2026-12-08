@@ -112,46 +112,33 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
 
 ### Access control
 
-- **Single sign-on (OpenID Connect).** People sign in to the web UI with their company account
-  from any OIDC provider (Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak, Authentik):
-  1. Register ReplayCue with the provider. Redirect URI: `<CALLSIGHT_PUBLIC_URL>/auth/callback`;
-     scopes: `openid email profile`.
-  2. Set `CALLSIGHT_OIDC_ISSUER`, `CALLSIGHT_OIDC_CLIENT_ID`, `CALLSIGHT_OIDC_CLIENT_SECRET`,
-     `CALLSIGHT_PUBLIC_URL` and `CALLSIGHT_SECRET_KEY`.
-  3. Allow your email domain: `python -m callsight.admin allow-domain --org acme --domain acme.com`.
-
-  **Sign in with Google** needs no OIDC settings: if `CALLSIGHT_GOOGLE_CLIENT_ID` and
-  `CALLSIGHT_GOOGLE_CLIENT_SECRET` are set (the Meet connector's client, see
-  [docs/connectors.md](docs/connectors.md)) and `CALLSIGHT_OIDC_ISSUER` is not, sign-in uses Google.
-  Add `<CALLSIGHT_PUBLIC_URL>/auth/callback` as a second redirect URI on that client.
-
-  Only **verified** emails at an allowed domain get in. Some providers don't send
-  `email_verified` by default (check Microsoft Entra ID's optional claims); ReplayCue refuses
-  those sign-ins until it is sent. Browser sessions last 8 hours in a server-revocable,
-  HttpOnly, SameSite=Lax cookie
-  (Secure when `CALLSIGHT_PUBLIC_URL` is https, which it must be in production).
-  `disallow-domain` ends that domain's sessions immediately. API keys keep working for
-  scripts and integrations.
-- **Email sign-in and invitations.** Configure `CALLSIGHT_SUPER_ADMIN_EMAILS` and SMTP settings to
-  enable passwordless one-time sign-in links. Platform administrators can create workspaces and
-  invite members or workspace admins from *Platform administration*. Invitation links expire after
-  7 days; sign-in links expire after 15 minutes and work once. Email responses do not reveal whether
-  an address has access. This is the no-SSO path for human users; API keys remain for automation.
-  See [deployment](docs/deployment.md) for the required environment variables.
+- **Invite-only Google sign-in.** Configure the Google OAuth client with
+  `<CALLSIGHT_PUBLIC_URL>/auth/callback` as a redirect URI and set
+  `CALLSIGHT_GOOGLE_CLIENT_ID`, `CALLSIGHT_GOOGLE_CLIENT_SECRET`, `CALLSIGHT_PUBLIC_URL` and
+  `CALLSIGHT_SECRET_KEY`. Users must accept an invitation sent to their Google account address;
+  uninvited accounts are refused. Set `CALLSIGHT_SUPER_ADMIN_EMAILS` for platform administrators.
+  A successful Google sign-in creates a server-revocable browser session in an HttpOnly,
+  SameSite=Lax cookie that lasts 2 days (Secure when `CALLSIGHT_PUBLIC_URL` is https, which it
+  must be in production). Google is used when signing in; normal app requests use the session cookie.
+  API keys keep working for scripts and integrations.
+- **Workspace invitations.** Platform administrators create workspaces and invite members or
+  workspace admins from *Platform administration*. Resend/SMTP delivers the invitation link, which
+  expires after 7 days and works once. The invitee accepts it, then signs in with Google using the
+  invited address. Email is used only for invitations, not recurring sign-in links. See
+  [deployment](docs/deployment.md) for the required environment variables.
 - **Organizations and keys.** Every API key belongs to one organization. Keys are stored as
   SHA-256 hashes, shown once, and can be revoked from *Settings → Access* or with
   `python -m callsight.admin revoke-key --org acme --name alice`. Choose a purpose in Settings
   or use `--purpose workspace|import|read|export` on the CLI. New keys expire after 30 days by
   default; set `--expires-in-days` from 1 to 365. Existing keys keep working until revoked.
   Import keys can submit calls, read keys can browse calls, export keys can download CSV, and
-  workspace keys provide full API access. Browser users sign in with OIDC or email links. Workspace
+  workspace keys provide full API access. Browser users sign in with Google. Workspace
   admins can be assigned to an API key or invited by email with the admin role.
 - **Admins.** Admins manage access from *Settings → Access*: create and revoke API keys, remove
-  sign-in domains, and make other signed-in people admins. Everyone else sees it read-only.
+  invited members, and make other signed-in people admins. Everyone else sees it read-only.
   Create the first admin through a platform invitation, with an admin key
   (`create-key --org acme --name alice --admin`) or an SSO email
-  (`grant-admin --org acme --email alice@acme.com`). Adding a sign-in domain stays on the
-  server (`allow-domain`), because a domain decides who can auto-join. Members can review and manage
+  (`grant-admin --org acme --email alice@acme.com`). Members can review and manage
   calls. Deleting calls, bulk re-analysis, CSV export, and audit-log access require an admin or
   a purpose-scoped export key for CSV.
 - **Audit log.** Creating or reading a call, playing its recording, and every access change

@@ -155,8 +155,7 @@ def browser_principal(conn: psycopg.Connection, *, token: str) -> Principal | No
         return None
     org_id = row["org_id"]
     if row["api_key_id"]:
-        principal = principal_for_key_id(conn, org_id, row["api_key_id"])
-        return replace(principal, session_id=row["id"]) if principal and principal.purpose == "workspace" else None
+        return None
     email = row["email"]
     member = conn.execute(
         "SELECT role FROM workspace_members WHERE org_id = %s AND email = %s AND revoked_at IS NULL",
@@ -167,9 +166,7 @@ def browser_principal(conn: psycopg.Connection, *, token: str) -> Principal | No
             org_id, f"user:{email}", member["role"] == "admin" or is_email_admin(conn, org_id, email),
             session_id=row["id"],
         )
-    if org_for_email(conn, email) != org_id:
-        return None
-    return Principal(org_id, f"user:{email}", is_email_admin(conn, org_id, email), session_id=row["id"])
+    return None
 
 
 def start_platform_session(conn: psycopg.Connection, email: str, hours: int) -> str:

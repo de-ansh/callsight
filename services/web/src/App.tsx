@@ -37,8 +37,7 @@ export function AppRoutes() {
     <Layout>
       <Routes>
         <Route path="/signin" element={<SignInPage />} />
-        <Route path="/email-verify" element={<EmailLinkPage />} />
-        <Route path="/accept-invitation" element={<EmailLinkPage invitation />} />
+        <Route path="/accept-invitation" element={<EmailLinkPage />} />
         <Route path="/platform" element={<RequirePlatformAdmin><PlatformAdminPage /></RequirePlatformAdmin>} />
         <Route
           path="/"

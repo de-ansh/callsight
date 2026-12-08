@@ -25,8 +25,9 @@ class FakeProvider:
         self.claims = {}
         self.error = None
 
-    async def authorize_redirect(self, request, redirect_uri):
+    async def authorize_redirect(self, request, redirect_uri, **kwargs):
         assert redirect_uri.endswith("/auth/callback")
+        assert kwargs.get("prompt") == "select_account"
         return RedirectResponse("https://idp.example/authorize", status_code=302)
 
     async def authorize_access_token(self, request):
@@ -54,7 +55,17 @@ def domain():
     return dom
 
 
-def sign_in(provider, email, verified=True):
+def sign_in(provider, email, verified=True, invited=True):
+    email = email.lower()
+    if invited:
+        with store.connect(DB_URL) as conn:
+            org_id = auth.org_for_email(conn, email)
+            if org_id:
+                conn.execute(
+                    "INSERT INTO workspace_members (org_id, email, role, invited_by)"
+                    " VALUES (%s, %s, 'member', 'test-invitation') ON CONFLICT DO NOTHING",
+                    (org_id, email),
+                )
     browser = TestClient(app)
     provider.claims = {"email": email, "email_verified": verified}
     res = browser.get("/auth/callback", follow_redirects=False)
@@ -65,7 +76,7 @@ def test_sso_is_off_without_configuration(monkeypatch):
     monkeypatch.delenv("CALLSIGHT_OIDC_ISSUER", raising=False)
     monkeypatch.delenv("CALLSIGHT_GOOGLE_CLIENT_ID", raising=False)
     browser = TestClient(app)
-    assert browser.get("/auth/config").json() == {"sso": False, "google": False, "email": False}
+    assert browser.get("/auth/config").json() == {"sso": False, "google": False}
     assert browser.get("/auth/login", follow_redirects=False).status_code == 404
 
 
@@ -74,7 +85,7 @@ def test_login_redirects_to_the_provider(provider):
     assert res.status_code == 302 and res.headers["location"].startswith("https://idp.example/")
 
 
-def test_verified_email_at_allowed_domain_signs_in(provider, domain):
+def test_invited_verified_email_signs_in(provider, domain):
     browser, res = sign_in(provider, f"Alice@{domain.upper()}")
     assert res.status_code == 303 and res.headers["location"] == "/"
     cookie = res.headers["set-cookie"].lower()
@@ -92,11 +103,12 @@ def test_verified_email_at_allowed_domain_signs_in(provider, domain):
 
 
 @pytest.mark.parametrize("email,verified,message", [
-    ("bob@not-allowed.example", True, "not allowed"),
+    ("bob@not-allowed.example", True, "no%20workspace%20invitation"),
     (None, True, "verified email"),
 ])
 def test_refused_sign_ins_get_no_session(provider, domain, email, verified, message):
-    browser, res = sign_in(provider, email or f"carol@{domain}", verified if email else False)
+    browser, res = sign_in(provider, email or f"carol@{domain}", verified if email else False,
+                           invited=email is None)
     assert res.status_code == 303 and res.headers["location"].startswith("/#/signin?error=")
     assert message.replace(" ", "%20") in res.headers["location"]
     assert browser.get("/auth/me").status_code == 401
@@ -117,17 +129,22 @@ def test_session_writes_need_the_csrf_header(provider, domain):
     assert browser.get("/v1/calls").status_code == 200  # reads are fine
 
 
-def test_removing_the_domain_ends_sessions_and_logout_works(provider, domain):
+def test_revoking_invited_member_ends_sessions_and_logout_works(provider, domain):
     browser, _ = sign_in(provider, f"erin@{domain}")
     assert browser.get("/v1/calls").status_code == 200
     with store.connect(DB_URL) as conn:
-        assert auth.disallow_domain(conn, domain) == 1
+        org_id = auth.org_for_email(conn, f"erin@{domain}")
+        conn.execute(
+            "UPDATE workspace_members SET revoked_at = now() WHERE org_id = %s AND email = %s",
+            (org_id, f"erin@{domain}"),
+        )
     assert browser.get("/v1/calls").status_code == 401
 
     with store.connect(DB_URL) as conn:
-        auth.allow_domain(conn, f"sso-{uuid.uuid4().hex[:8]}", domain)  # domain now points at another org
-    assert browser.get("/v1/calls").status_code == 401  # old session was for the old org
-
+        conn.execute(
+            "UPDATE workspace_members SET revoked_at = NULL WHERE org_id = %s AND email = %s",
+            (org_id, f"erin@{domain}"),
+        )
     browser, _ = sign_in(provider, f"erin@{domain}")
     copied = TestClient(app, cookies=dict(browser.cookies))
     assert browser.post("/auth/logout").status_code == 403

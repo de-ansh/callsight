@@ -36,7 +36,7 @@ class Settings:
     oidc_client_id: str = ""
     oidc_client_secret: str = ""
     public_url: str = "http://localhost:8000"  # where users reach callsight; the OIDC redirect URI is built from it
-    super_admin_emails: tuple[str, ...] = ()  # platform administrators allowed to use email sign-in
+    super_admin_emails: tuple[str, ...] = ()  # platform administrators allowed to use Google sign-in
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
