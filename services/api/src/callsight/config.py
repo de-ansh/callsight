@@ -43,6 +43,7 @@ class Settings:
     smtp_password: str = ""
     smtp_from: str = ""
     smtp_starttls: bool = True
+    resend_api_key: str = ""
     diarization: str = ""  # "pyannote" separates speakers in mono recordings (needs the diarize extra + HF_TOKEN)
     diarization_model: str = "pyannote/speaker-diarization-community-1"
     hf_token: str = ""
@@ -92,6 +93,7 @@ class Settings:
             smtp_password=env.get("CALLSIGHT_SMTP_PASSWORD", ""),
             smtp_from=env.get("CALLSIGHT_SMTP_FROM", "").strip(),
             smtp_starttls=env.get("CALLSIGHT_SMTP_STARTTLS", "true").strip().lower() not in ("0", "false", "no"),
+            resend_api_key=env.get("CALLSIGHT_RESEND_API_KEY", "").strip() or env.get("RESEND_API_KEY", "").strip(),
             diarization=env.get("CALLSIGHT_DIARIZATION", "").strip().lower(),
             diarization_model=env.get("CALLSIGHT_DIARIZATION_MODEL", cls.diarization_model),
             hf_token=env.get("HF_TOKEN", ""),
