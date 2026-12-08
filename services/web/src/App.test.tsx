@@ -31,9 +31,28 @@ describe("ReplayCue React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
-    expect(await screen.findByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/auth/login");
-    expect(screen.queryByLabelText("Work email")).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Continue with Google" })).toHaveAttribute("href", "/auth/login");
+    expect(screen.getByText(/Use the account that received your invitation/)).toBeVisible();
+    expect(screen.queryByText(/platform admin/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Trouble signing in?"));
+    expect(screen.getByText(/Check which email address you selected/)).toBeVisible();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(localStorage.getItem("callsight.apiKey")).toBeNull();
+  });
+
+  it("keeps an invitation error visible and distinguishes unavailable sign-in", async () => {
+    window.location.hash = "#/signin?error=This%20account%20has%20no%20invitation";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
+      if (String(input) === "/auth/config") return jsonResponse({ sso: false, google: false });
+      return jsonResponse({ detail: "Unauthorized" }, 401);
+    });
+
+    render(<App />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("This account has no invitation");
+    expect(await screen.findByText(/Sign-in isn’t configured/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Continue with Google" })).not.toBeInTheDocument();
   });
 
   it("shows overview metrics, links to flagged calls, and opens the add call form", async () => {
