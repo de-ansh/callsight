@@ -65,7 +65,7 @@ def test_sso_is_off_without_configuration(monkeypatch):
     monkeypatch.delenv("CALLSIGHT_OIDC_ISSUER", raising=False)
     monkeypatch.delenv("CALLSIGHT_GOOGLE_CLIENT_ID", raising=False)
     browser = TestClient(app)
-    assert browser.get("/auth/config").json() == {"sso": False, "google": False}
+    assert browser.get("/auth/config").json() == {"sso": False, "google": False, "email": False}
     assert browser.get("/auth/login", follow_redirects=False).status_code == 404
 
 

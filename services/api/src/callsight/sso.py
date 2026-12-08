@@ -132,7 +132,9 @@ async def callback(request: Request):
                 org_id = memberships[0]["org_id"]
         if org_id is None:
             log.info("sign-in refused for %s: domain not allowed", email)
-            return _back_to_ui("This account is not linked to a workspace. Ask an administrator for an invitation.")
+            return _back_to_ui(
+                "This account is not allowed to sign in to a workspace. Ask an administrator for an invitation."
+            )
         store.audit(conn, org_id, f"user:{email}", "user.sign_in", email)
         _replace_session(request, conn, org_id, email=email)
     return RedirectResponse("/", status_code=303)
