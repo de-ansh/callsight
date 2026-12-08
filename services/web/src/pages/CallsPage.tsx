@@ -24,6 +24,13 @@ export function CallsPage() {
   const [debouncedQuery, setDebouncedQuery] = useState(previous.query);
   const [meaningMode, setMeaningMode] = useState(Boolean(me?.semantic_search) && previous.meaning);
   const [statusFilter, setStatusFilter] = useState<CallStatus | "">("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [repFilter, setRepFilter] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+  const [severityFilter, setSeverityFilter] = useState<CallFilters["severity"]>("");
+  const [trackerFilter, setTrackerFilter] = useState("");
+  const [trackers, setTrackers] = useState<string[]>([]);
   const [searchParams, setSearchParams] = useSearchParams();
   const [showFirstCallForm, setShowFirstCallForm] = useState(false);
   const showAdd = searchParams.get("add") === "1" || showFirstCallForm;
@@ -53,6 +60,18 @@ export function CallsPage() {
   const requestVersion = useRef(0);
 
   const effectiveMeaning = Boolean(me?.semantic_search) && meaningMode;
+  const hasFilters = Boolean(debouncedQuery.trim() || statusFilter || sourceFilter.trim() || repFilter.trim() ||
+    fromDate || toDate || severityFilter || trackerFilter);
+
+  useEffect(() => {
+    let active = true;
+    api.getSettings().then((settings) => {
+      if (active) setTrackers(settings.trackers.map((item) => item.name));
+    }).catch((err) => {
+      if (!handleAuthError(err)) setTrackers([]);
+    });
+    return () => { active = false; };
+  }, [handleAuthError]);
 
   useEffect(() => {
     const t = window.setTimeout(() => setDebouncedQuery(query), 300);
@@ -70,11 +89,14 @@ export function CallsPage() {
     }
     const version = ++requestVersion.current;
     try {
-      const list = await api.listCalls({ q: debouncedQuery, status: statusFilter, limit: 200 });
+      const list = await api.listCalls({
+        q: debouncedQuery, status: statusFilter, limit: 200,
+        source: sourceFilter, rep: repFilter, fromDate, toDate, severity: severityFilter || undefined, tracker: trackerFilter,
+      });
       if (version !== requestVersion.current) return;
       setCalls(list);
       setCallsError(null);
-      if (!list.length && !debouncedQuery.trim() && !statusFilter && !autoOpenedEmpty.current) {
+      if (!list.length && !hasFilters && !autoOpenedEmpty.current) {
         autoOpenedEmpty.current = true;
         setShowFirstCallForm(true);
       }
@@ -88,7 +110,7 @@ export function CallsPage() {
         setCallsError(err instanceof Error ? err.message : "Failed to load calls");
       }
     }
-  }, [debouncedQuery, statusFilter, handleAuthError]);
+  }, [debouncedQuery, statusFilter, sourceFilter, repFilter, fromDate, toDate, severityFilter, trackerFilter, hasFilters, handleAuthError]);
 
   const loadLines = useCallback(async () => {
     if (pollRef.current !== null) {
@@ -138,6 +160,12 @@ export function CallsPage() {
       const params = new URLSearchParams();
       if (query.trim()) params.set("q", query.trim());
       if (statusFilter) params.set("status", statusFilter);
+      if (sourceFilter.trim()) params.set("source", sourceFilter.trim());
+      if (repFilter.trim()) params.set("rep", repFilter.trim());
+      if (fromDate) params.set("from_date", fromDate);
+      if (toDate) params.set("to_date", toDate);
+      if (severityFilter) params.set("severity", severityFilter);
+      if (trackerFilter) params.set("tracker", trackerFilter);
       const blob = await downloadCallsCsv(params);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -163,7 +191,7 @@ export function CallsPage() {
       countLabel = `closest ${hits.length} lines${pending}`;
     }
   } else if (calls) {
-    const filtered = Boolean(debouncedQuery.trim() || statusFilter);
+    const filtered = hasFilters;
     countLabel = filtered ? `${calls.length} matching` : `${calls.length} total`;
   }
 
@@ -253,19 +281,46 @@ export function CallsPage() {
               <option value="failed">failed</option>
             </select>
           )}
+          {!effectiveMeaning && (
+            <details className="call-filter-panel">
+              <summary>More filters</summary>
+              <div className="call-filter-grid">
+                <label>Source<input type="text" maxLength={40} value={sourceFilter} placeholder="e.g. zoom" onChange={(e) => setSourceFilter(e.target.value)} /></label>
+                <label>Rep<input type="text" maxLength={200} value={repFilter} placeholder="Rep name" onChange={(e) => setRepFilter(e.target.value)} /></label>
+                <label>From<input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></label>
+                <label>To<input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} /></label>
+                <label>Severity<select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value as CallFilters["severity"])}>
+                  <option value="">Any severity</option><option value="high">High</option><option value="medium">Medium</option>
+                  <option value="low">Low</option><option value="info">Info</option>
+                </select></label>
+                <label>Tracker<select value={trackerFilter} onChange={(e) => setTrackerFilter(e.target.value)}>
+                  <option value="">Any tracker</option>{trackers.map((item) => <option key={item} value={item}>{item}</option>)}
+                </select></label>
+              </div>
+            </details>
+          )}
         </div>
 
         {me && (
           <SavedCallViews
             key={accountKey}
             storageKey={`callsight.callViews.${accountKey}`}
-            filters={{ query, status: effectiveMeaning ? "" : statusFilter, meaning: effectiveMeaning }}
+            filters={{ query, status: effectiveMeaning ? "" : statusFilter, meaning: effectiveMeaning,
+              source: effectiveMeaning ? "" : sourceFilter, rep: effectiveMeaning ? "" : repFilter,
+              fromDate: effectiveMeaning ? "" : fromDate, toDate: effectiveMeaning ? "" : toDate,
+              severity: effectiveMeaning ? "" : severityFilter, tracker: effectiveMeaning ? "" : trackerFilter }}
             canSearchMeaning={me.semantic_search}
             onApply={(filters) => {
               setQuery(filters.query);
               setDebouncedQuery(filters.query);
               setStatusFilter(filters.status);
               setMeaningMode(filters.meaning);
+              setSourceFilter(filters.source);
+              setRepFilter(filters.rep);
+              setFromDate(filters.fromDate);
+              setToDate(filters.toDate);
+              setSeverityFilter(filters.severity);
+              setTrackerFilter(filters.tracker);
             }}
           />
         )}
@@ -361,7 +416,7 @@ export function CallsPage() {
                 ) : !calls.length ? (
                   <tr>
                     <td colSpan={6} className="empty">
-                      {debouncedQuery.trim() || statusFilter
+                      {hasFilters
                         ? "No calls match."
                         : "No calls yet. Add one to see its insights."}
                     </td>

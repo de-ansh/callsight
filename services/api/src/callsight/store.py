@@ -619,9 +619,31 @@ def _call_filters(org_id: UUID, query: str | None, status: str | None, days: int
 
 
 def export_rows(conn: psycopg.Connection, org_id: UUID, query: str | None = None, status: str | None = None,
-                days: int | None = None) -> list[dict[str, Any]]:
+                days: int | None = None, source: str | None = None, rep: str | None = None,
+                from_date: str | None = None, to_date: str | None = None,
+                severity: str | None = None, tracker_pattern: str | None = None) -> list[dict[str, Any]]:
     """One row per insight (calls without insights get one empty row), oldest call first."""
     where, params = _call_filters(org_id, query, status, days)
+    if source:
+        where.append("c.source = %s")
+        params.append(source)
+    if rep:
+        where.append("c.rep_speaker = %s")
+        params.append(rep)
+    if from_date:
+        where.append("c.created_at >= %s::date")
+        params.append(from_date)
+    if to_date:
+        where.append("c.created_at < %s::date + interval '1 day'")
+        params.append(to_date)
+    if severity:
+        where.append("EXISTS (SELECT 1 FROM insights si WHERE si.call_id = c.id AND si.severity = %s)")
+        params.append(severity)
+        where.append("i.severity = %s")
+        params.append(severity)
+    if tracker_pattern:
+        where.append("EXISTS (SELECT 1 FROM segments st WHERE st.call_id = c.id AND st.text ~* %s)")
+        params.append(tracker_pattern)
     return conn.execute(
         "SELECT c.id, c.external_id, c.created_at, c.source, c.status, c.duration_s,"
         " i.severity, i.kind, i.title, i.detail, i.evidence"
@@ -645,6 +667,24 @@ def call_to_embed(conn: psycopg.Connection, model: str) -> UUID | None:
         (model,),
     ).fetchone()
     return row["id"] if row else None
+
+
+def call_to_embed_for_org(conn: psycopg.Connection, org_id: UUID, model: str) -> UUID | None:
+    """A finished call for one org with lines not yet embedded by `model`, newest first."""
+    row = conn.execute(
+        f"SELECT c.id FROM calls c WHERE c.org_id = %s AND c.status = 'done' AND {_MISSING_EMBEDDING}"
+        " ORDER BY c.created_at DESC, c.id LIMIT 1",
+        (org_id, model),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def orgs_with_gemini_key(conn: psycopg.Connection) -> list[UUID]:
+    """Organizations that have an encrypted Gemini API key stored."""
+    return [
+        row["id"]
+        for row in conn.execute("SELECT id FROM orgs WHERE gemini_api_key_enc IS NOT NULL").fetchall()
+    ]
 
 
 def segments_to_embed(conn: psycopg.Connection, call_id: UUID, model: str) -> list[dict[str, Any]]:
@@ -695,11 +735,32 @@ def semantic_search(conn: psycopg.Connection, org_id: UUID, model: str, query_ve
 def list_calls(
     conn: psycopg.Connection, org_id: UUID, limit: int, offset: int,
     query: str | None = None, status: str | None = None,
+    source: str | None = None, rep: str | None = None,
+    from_date: str | None = None, to_date: str | None = None,
+    severity: str | None = None, tracker_pattern: str | None = None,
 ) -> list[dict[str, Any]]:
     """Newest first, with insight counts per severity. `query` matches the call name or anything said."""
     where, params = _call_filters(org_id, query, status)
+    if source:
+        where.append("c.source = %s")
+        params.append(source)
+    if rep:
+        where.append("c.rep_speaker = %s")
+        params.append(rep)
+    if from_date:
+        where.append("c.created_at >= %s::date")
+        params.append(from_date)
+    if to_date:
+        where.append("c.created_at < %s::date + interval '1 day'")
+        params.append(to_date)
+    if severity:
+        where.append("EXISTS (SELECT 1 FROM insights si WHERE si.call_id = c.id AND si.severity = %s)")
+        params.append(severity)
+    if tracker_pattern:
+        where.append("EXISTS (SELECT 1 FROM segments st WHERE st.call_id = c.id AND st.text ~* %s)")
+        params.append(tracker_pattern)
     return conn.execute(
-        "SELECT c.id, c.external_id, c.source, c.status, c.duration_s, c.created_at,"
+        "SELECT c.id, c.external_id, c.source, c.status, c.duration_s, c.created_at, c.rep_speaker,"
         " (c.stats->>'score')::int AS score, count(i.*) AS insight_count,"
         " count(i.*) FILTER (WHERE i.severity = 'high') AS high_count,"
         " count(i.*) FILTER (WHERE i.severity = 'medium') AS medium_count"

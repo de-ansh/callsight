@@ -10,7 +10,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-describe("Callsight React UI", () => {
+describe("ReplayCue React UI", () => {
   beforeEach(() => {
     localStorage.clear();
     window.location.hash = "#/";
@@ -48,12 +48,14 @@ describe("Callsight React UI", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Sign in to Callsight" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
     const input = screen.getByLabelText("API key");
     await userEvent.type(input, "cs_test_secret");
     await userEvent.click(screen.getByRole("button", { name: "Continue with key" }));
 
     expect(await screen.findByRole("heading", { name: "Calls" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/overview");
     expect(await screen.findByText("acme-intro")).toBeInTheDocument();
     expect(screen.getByText("1 high")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalled();
@@ -477,8 +479,14 @@ describe("Callsight React UI", () => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
       if (url === "/auth/me") {
-        return jsonResponse({ actor: "key:admin", org_id: "org-1", admin: true, semantic_search: false });
+        return jsonResponse({
+          actor: "key:admin",
+          org_id: "org-1",
+          admin: true,
+          semantic_search: geminiState.configured,
+        });
       }
+      if (url.startsWith("/v1/calls")) return jsonResponse([]);
       if (url === "/v1/settings") return jsonResponse({ competitors: [], trackers: [] });
       if (url === "/v1/settings/gemini" && init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
@@ -513,10 +521,16 @@ describe("Callsight React UI", () => {
       await within(geminiSection).findByText(/Gemini key saved \(gemini-3-flash-preview\)/),
     ).toBeInTheDocument();
 
-    await userEvent.click(within(geminiSection).getByRole("button", { name: "Remove key" }));
+    // Saving Gemini key updates semantic_search so the Meaning toggle appears on Calls
+    await userEvent.click(screen.getByRole("link", { name: "Calls" }));
+    expect(await screen.findByRole("button", { name: "Meaning" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+    const geminiAfterReturn = await screen.findByRole("region", { name: "Gemini LLM" });
+    await userEvent.click(await within(geminiAfterReturn).findByRole("button", { name: "Remove key" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
 
-    expect(await within(geminiSection).findByText("Gemini API key removed.")).toBeInTheDocument();
+    expect(await within(geminiAfterReturn).findByText("Gemini API key removed.")).toBeInTheDocument();
   });
 });

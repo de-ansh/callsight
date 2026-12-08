@@ -40,10 +40,19 @@ export const api = {
 
   logout: () => fetch(apiUrl("/auth/logout"), { method: "POST", credentials: "include" }),
 
-  listCalls: (params: { q?: string; status?: CallStatus | ""; limit?: number }) => {
+  listCalls: (params: {
+    q?: string; status?: CallStatus | ""; limit?: number; source?: string; rep?: string;
+    fromDate?: string; toDate?: string; severity?: "high" | "medium" | "low" | "info"; tracker?: string;
+  }) => {
     const search = new URLSearchParams({ limit: String(params.limit ?? 200) });
     if (params.q?.trim()) search.set("q", params.q.trim());
     if (params.status) search.set("status", params.status);
+    if (params.source?.trim()) search.set("source", params.source.trim());
+    if (params.rep?.trim()) search.set("rep", params.rep.trim());
+    if (params.fromDate) search.set("from_date", params.fromDate);
+    if (params.toDate) search.set("to_date", params.toDate);
+    if (params.severity) search.set("severity", params.severity);
+    if (params.tracker) search.set("tracker", params.tracker);
     return apiFetch<CallSummary[]>(`/v1/calls?${search.toString()}`);
   },
 

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { formatActor } from "../utils/format";
-import { WaveformIcon } from "./Icons";
+import replayCueMark from "../assets/replaycue-mark.svg?no-inline";
 
 const NAV_ITEMS = [
   { key: "overview", to: "/overview", label: "Overview", icon: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" },
@@ -30,8 +30,8 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const brand = (
     <Link className="brand" to={me ? "/overview" : "/"}>
-      <span className="brand-mark"><WaveformIcon size={19} /></span>
-      CallSight
+      <img className="brand-mark" src={replayCueMark} alt="" width="34" height="34" />
+      ReplayCue
     </Link>
   );
 

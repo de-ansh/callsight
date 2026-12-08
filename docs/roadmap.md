@@ -42,10 +42,10 @@ Ordered by what would make the existing call review workflow more useful.
 
 | Priority | Feature | What it adds |
 | --- | --- | --- |
-| In progress | Saved searches and views | Personal views save text or Meaning search and processing status in the current browser. Next, add filters for rep, source, date range, tracker, and severity, plus workspace sharing. |
+| Built in part | Saved searches and views | Personal views are saved in this browser and can capture text/Meaning search, processing status, source, rep, date range, tracker, and severity. Workspace-shared views remain open. |
 | Built | Review inbox | Assign flagged calls, set follow-up dates, and mark reviews complete. Open, Assigned to me, and Reviewed queues are available from Overview and the sidebar. |
 | Built in part | Import history and retries | Track calls accepted from uploads or connectors, show processing events and failure categories, and requeue failed imports with a retained source without creating another call. Connector errors before CallSight accepts a call and refreshing expired provider links remain open. |
-| Next | Configurable scorecards | Let managers adjust the existing rubric weights, add team-specific criteria, and explain how each score was calculated. |
+| Built | Configurable scorecards | Workspace admins can adjust the built-in rubric weights; new and re-analyzed calls include a score breakdown. Team-specific criteria remain open. |
 | Later | Clip library and coaching playlists | Save and organize existing clip links into collections for onboarding and coaching. |
 | Later | CRM workflow | Map HubSpot stages to friendly labels, schedule incremental sync, and link calls to deals with a review step. Evaluate Salesforce after that workflow is stable. |
 | Later | Evidence-linked workspace Q&A | Answer questions across calls and cite transcript timestamps. Reuse semantic search and respect organization access controls. |

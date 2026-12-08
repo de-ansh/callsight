@@ -6,6 +6,7 @@ import csv
 import io
 import logging
 from dataclasses import replace
+from datetime import date
 from pathlib import PurePath
 from typing import Literal
 from uuid import UUID, uuid4
@@ -214,11 +215,28 @@ def list_calls(
     offset: int = Query(0, ge=0),
     q: str | None = Query(None, max_length=200, description="Match the call name or anything said in it"),
     status: Literal["queued", "processing", "done", "failed"] | None = None,
+    source: str | None = Query(None, max_length=40),
+    rep: str | None = Query(None, max_length=200),
+    from_date: date | None = None,
+    to_date: date | None = None,
+    severity: Literal["high", "medium", "low", "info"] | None = None,
+    tracker: str | None = Query(None, max_length=100),
     principal: Principal = Depends(require_key),
 ) -> list[dict]:
     """List calls for the caller's organization."""
     with store.connect(database_url(Settings.from_env())) as conn:
-        return store.list_calls(conn, principal.org_id, limit, offset, query=(q or "").strip() or None, status=status)
+        tracker_pattern = None
+        if tracker:
+            config = next((item for item in store.org_trackers(conn, principal.org_id)
+                           if item["name"].casefold() == tracker.casefold()), None)
+            if config is None:
+                return []
+            tracker_pattern = trackers.sql_pattern(config["phrases"])
+        return store.list_calls(
+            conn, principal.org_id, limit, offset, query=(q or "").strip() or None, status=status,
+            source=source, rep=rep, from_date=from_date.isoformat() if from_date else None,
+            to_date=to_date.isoformat() if to_date else None, severity=severity, tracker_pattern=tracker_pattern,
+        )
 
 
 @router.get("/calls/{call_id}")
@@ -364,18 +382,44 @@ def export_calls(
     q: str | None = Query(None, max_length=200),
     status: Literal["queued", "processing", "done", "failed"] | None = None,
     days: int | None = Query(None, ge=1, le=3650),
+    source: str | None = Query(None, max_length=40),
+    rep: str | None = Query(None, max_length=200),
+    from_date: date | None = None,
+    to_date: date | None = None,
+    severity: Literal["high", "medium", "low", "info"] | None = None,
+    tracker: str | None = Query(None, max_length=100),
     principal: Principal = Depends(require_key),
 ):
     """Calls and their insights as CSV, one row per insight; same filters as the call list."""
     with store.connect(database_url(Settings.from_env())) as conn:
-        rows = store.export_rows(conn, principal.org_id, (q or "").strip() or None, status, days)
+        tracker_pattern = None
+        if tracker:
+            config = next((item for item in store.org_trackers(conn, principal.org_id)
+                           if item["name"].casefold() == tracker.casefold()), None)
+            if config is None:
+                rows = []
+            else:
+                tracker_pattern = trackers.sql_pattern(config["phrases"])
+                rows = store.export_rows(
+                    conn, principal.org_id, (q or "").strip() or None, status, days, source, rep,
+                    from_date.isoformat() if from_date else None, to_date.isoformat() if to_date else None,
+                    severity, tracker_pattern,
+                )
+        else:
+            rows = store.export_rows(
+                conn, principal.org_id, (q or "").strip() or None, status, days, source, rep,
+                from_date.isoformat() if from_date else None, to_date.isoformat() if to_date else None,
+                severity, tracker_pattern,
+            )
         store.audit(
             conn,
             principal.org_id,
             principal.actor,
             "calls.export",
             None,
-            {"rows": len(rows), "q": q, "status": status, "days": days},
+            {"rows": len(rows), "q": q, "status": status, "days": days, "source": source, "rep": rep,
+             "from_date": from_date.isoformat() if from_date else None,
+             "to_date": to_date.isoformat() if to_date else None, "severity": severity, "tracker": tracker},
         )
     out = io.StringIO()
     writer = csv.writer(out)

@@ -6,6 +6,12 @@ export interface CallFilters {
   query: string;
   status: CallStatus | "";
   meaning: boolean;
+  source: string;
+  rep: string;
+  fromDate: string;
+  toDate: string;
+  severity: "" | "high" | "medium" | "low" | "info";
+  tracker: string;
 }
 
 interface SavedView extends CallFilters {
@@ -15,10 +21,21 @@ interface SavedView extends CallFilters {
 function readViews(key: string): SavedView[] {
   const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
   if (!Array.isArray(data)) return [];
-  return data.filter((view): view is SavedView =>
-    view && typeof view.name === "string" && typeof view.query === "string" &&
-    typeof view.meaning === "boolean" && ["", "done", "queued", "processing", "failed"].includes(view.status)
-  );
+  return data.flatMap((item): SavedView[] => {
+    if (!item || typeof item.name !== "string" || typeof item.query !== "string" ||
+        typeof item.meaning !== "boolean" || !["", "done", "queued", "processing", "failed"].includes(item.status)) {
+      return [];
+    }
+    const severity = ["", "high", "medium", "low", "info"].includes(item.severity) ? item.severity : "";
+    return [{
+      name: item.name, query: item.query, meaning: item.meaning, status: item.status as CallStatus | "",
+      source: typeof item.source === "string" ? item.source : "",
+      rep: typeof item.rep === "string" ? item.rep : "",
+      fromDate: typeof item.fromDate === "string" ? item.fromDate : "",
+      toDate: typeof item.toDate === "string" ? item.toDate : "",
+      severity: severity as CallFilters["severity"], tracker: typeof item.tracker === "string" ? item.tracker : "",
+    }];
+  });
 }
 
 export function SavedCallViews({ storageKey, filters, canSearchMeaning, onApply }: {
@@ -39,7 +56,10 @@ export function SavedCallViews({ storageKey, filters, canSearchMeaning, onApply 
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const view = views.find((item) => item.name === selected);
-  const canSave = Boolean(filters.query.trim() || filters.status);
+  const canSave = Boolean(filters.query.trim() || filters.status || filters.source.trim() || filters.rep.trim() ||
+    filters.fromDate || filters.toDate || filters.severity || filters.tracker);
+  const meaningHasUnsupportedFilters = Boolean(view?.meaning && (view.status || view.source || view.rep ||
+    view.fromDate || view.toDate || view.severity || view.tracker));
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -87,7 +107,7 @@ export function SavedCallViews({ storageKey, filters, canSearchMeaning, onApply 
             <option value="">Choose a view</option>
             {views.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
           </select>
-          <button className="btn" type="button" disabled={!view || (view.meaning && !canSearchMeaning)}
+          <button className="btn" type="button" disabled={!view || (view.meaning && !canSearchMeaning) || meaningHasUnsupportedFilters}
             onClick={() => view && onApply(view)}>
             Apply view
           </button>
@@ -104,6 +124,7 @@ export function SavedCallViews({ storageKey, filters, canSearchMeaning, onApply 
         </div>
       )}
       {view?.meaning && !canSearchMeaning && <p className="meta">Meaning search is currently unavailable for this workspace.</p>}
+      {meaningHasUnsupportedFilters && <p className="meta">This view combines Meaning search with call filters. Apply it in Words mode.</p>}
       <form className="saved-view-controls" onSubmit={save}>
         <input type="text" aria-label="New view name" placeholder="New view name" value={name}
           maxLength={80} onChange={(event) => {
@@ -112,7 +133,7 @@ export function SavedCallViews({ storageKey, filters, canSearchMeaning, onApply 
           }} />
         <button className="btn" type="submit" disabled={!name.trim() || !canSave}>Save current filters</button>
       </form>
-      {!canSave && <p className="meta">Enter a search or choose a status to save a view.</p>}
+      {!canSave && <p className="meta">Add a search or filter before saving a view.</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
     </details>

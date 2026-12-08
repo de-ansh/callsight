@@ -43,6 +43,8 @@ class Settings:
     analyzers: tuple[str, ...] = ()  # empty = pipeline.DEFAULT_ANALYZERS (or DEFAULT_LLM_ANALYZERS with an LLM)
     whisper_model: str = "small"  # faster-whisper size: tiny, base, small, medium, large-v3
     embed_model: str = ""  # Ollama embedding model for semantic search, e.g. mxbai-embed-large; empty = off
+    embed_provider: str = ""  # "", "ollama", "gemini", or "none"
+    gemini_embed_model: str = "gemini-embedding-001"
     google_client_id: str = ""  # OAuth client for the Google Meet connector; empty = off (see meet.py)
     google_client_secret: str = ""
     meet_poll_s: int = 300  # how often the worker looks for new Meet transcripts
@@ -82,6 +84,9 @@ class Settings:
             analyzers=_csv(env.get("CALLSIGHT_ANALYZERS")),
             whisper_model=env.get("CALLSIGHT_WHISPER_MODEL", cls.whisper_model),
             embed_model=env.get("CALLSIGHT_EMBED_MODEL", "").strip(),
+            embed_provider=env.get("CALLSIGHT_EMBED_PROVIDER", "").strip().lower(),
+            gemini_embed_model=env.get("CALLSIGHT_GEMINI_EMBED_MODEL", cls.gemini_embed_model).strip()
+            or cls.gemini_embed_model,
             google_client_id=google_id,
             google_client_secret=google_secret,
             meet_poll_s=int(env.get("CALLSIGHT_MEET_POLL_S") or 300),

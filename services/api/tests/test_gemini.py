@@ -188,3 +188,122 @@ def test_org_gemini_key_roundtrip_and_removal(monkeypatch):
     cleared = client.put("/v1/settings/gemini", json={"api_key": ""})
     assert cleared.status_code == 200
     assert cleared.json()["configured"] is False
+
+
+def test_gemini_embed_batches_and_validates(monkeypatch):
+    seen = {}
+
+    def fake_urlopen(req, timeout=0):
+        seen["url"] = req.full_url
+        seen["headers"] = {k.lower(): v for k, v in req.header_items()}
+        seen["body"] = json.loads(req.data.decode())
+        return _FakeResponse({"embeddings": [{"values": [0.1, 0.2]}, {"values": [0.3, 0.4]}]})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    vectors = gemini_llm.gemini_embed(
+        "AIza_embed_secret",
+        "gemini-embedding-001",
+        ["hello", "world"],
+        task_type="RETRIEVAL_DOCUMENT",
+    )
+    assert vectors == [[0.1, 0.2], [0.3, 0.4]]
+    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents"
+    assert seen["headers"]["x-goog-api-key"] == "AIza_embed_secret"
+    assert len(seen["body"]["requests"]) == 2
+    assert seen["body"]["requests"][0]["model"] == "models/gemini-embedding-001"
+    assert seen["body"]["requests"][0]["taskType"] == "RETRIEVAL_DOCUMENT"
+    assert gemini_llm.gemini_embed("AIza_embed_secret", "gemini-embedding-001", []) == []
+
+
+def test_embedding_for_org_resolution():
+    # Default off
+    assert auth.embedding_for_org(Settings()) is None
+    # Explicit Ollama embed model stays Ollama even if Gemini key exists on org
+    cfg = auth.embedding_for_org(Settings(embed_model="mxbai-embed-large"), org_gemini_key="AIza_x")
+    assert cfg == auth.EmbeddingConfig("ollama", "mxbai-embed-large")
+    # Org Gemini key enables Gemini embeddings automatically when embed_model is unset
+    cfg2 = auth.embedding_for_org(Settings(), org_gemini_key="AIza_org")
+    assert cfg2 == auth.EmbeddingConfig("gemini", "gemini-embedding-001", "AIza_org")
+    # Server-level Gemini LLM enables Gemini embeddings automatically
+    cfg3 = auth.embedding_for_org(Settings(llm_provider="gemini", gemini_api_key="AIza_srv"))
+    assert cfg3 == auth.EmbeddingConfig("gemini", "gemini-embedding-001", "AIza_srv")
+    # Opt-out via embed_provider=none
+    assert auth.embedding_for_org(Settings(embed_provider="none", llm_provider="gemini", gemini_api_key="AIza_srv")) is None
+
+
+def test_search_uses_api_gemini_embed_when_gemini_configured(monkeypatch, fake_principal):
+    from fastapi.testclient import TestClient
+
+    from callsight import api
+
+    monkeypatch.setenv("CALLSIGHT_DATABASE_URL", "postgresql://unused@127.0.0.1:1/x")
+    monkeypatch.setenv("CALLSIGHT_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("CALLSIGHT_GEMINI_API_KEY", "AIza_srv")
+    monkeypatch.delenv("CALLSIGHT_EMBED_MODEL", raising=False)
+    monkeypatch.delenv("CALLSIGHT_SECRET_KEY", raising=False)
+    monkeypatch.setattr(store, "connect", lambda url: nullcontext(None))
+
+    c = TestClient(api.app)
+    assert c.get("/auth/me").json()["semantic_search"] is True
+
+    captured = {}
+
+    def fake_gemini_embed(api_key, model, texts, *, task_type="RETRIEVAL_DOCUMENT", **kwargs):
+        captured["api_key"] = api_key
+        captured["model"] = model
+        captured["texts"] = texts
+        captured["task_type"] = task_type
+        return [[0.5, 0.5]]
+
+    monkeypatch.setattr(api, "gemini_embed", fake_gemini_embed)
+    monkeypatch.setattr(store, "semantic_search", lambda conn, org_id, model, vec, limit: {"results": [], "calls_pending": 0})
+
+    res = c.get("/v1/search?q=budget")
+    assert res.status_code == 200
+    assert captured == {
+        "api_key": "AIza_srv",
+        "model": "gemini-embedding-001",
+        "texts": ["budget"],
+        "task_type": "RETRIEVAL_QUERY",
+    }
+
+
+@pytest.mark.skipif(not DB_URL, reason="needs test Postgres")
+def test_org_gemini_semantic_search_end_to_end(monkeypatch):
+    pytest.importorskip("fastapi")
+    import uuid
+    from fastapi.testclient import TestClient
+
+    from callsight import api, worker
+
+    monkeypatch.setenv("CALLSIGHT_DATABASE_URL", DB_URL)
+    monkeypatch.setenv("CALLSIGHT_SECRET_KEY", "test-secret-key-for-gemini-search")
+    monkeypatch.delenv("CALLSIGHT_EMBED_MODEL", raising=False)
+    monkeypatch.setattr(gemini_llm, "check_key", lambda key, model: None)
+
+    def fake_embed(api_key, model, texts, *, task_type="RETRIEVAL_DOCUMENT", **kwargs):
+        def vec(t):
+            low = t.lower()
+            return [1.0 if "cost" in low or "expensive" in low else 0.0, 0.1]
+        return [vec(t) for t in texts]
+
+    monkeypatch.setattr(api, "gemini_embed", fake_embed)
+    monkeypatch.setattr(worker, "gemini_embed", fake_embed)
+
+    name = f"pytest-gemsearch-{uuid.uuid4().hex[:8]}"
+    with store.connect(DB_URL) as conn:
+        admin_key = auth.create_key(conn, name, "admin", admin=True)
+
+    c = TestClient(api.app, headers={"authorization": f"Bearer {admin_key}"})
+    assert c.get("/auth/me").json()["semantic_search"] is False
+
+    assert c.put("/v1/settings/gemini", json={"api_key": "AIza_org_search"}).status_code == 200
+    assert c.get("/auth/me").json()["semantic_search"] is True
+
+    c.post("/v1/analyze", json={"call_id": "gem-search", "transcript": "[00:00] Alex: Hi\n[00:10] Priya: Too expensive."})
+    while worker.embed_one(Settings.from_env()):
+        pass
+
+    hits = c.get("/v1/search", params={"q": "what does it cost"}).json()
+    assert hits["calls_pending"] == 0
+    assert hits["results"][0]["text"] == "Too expensive."

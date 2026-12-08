@@ -6,7 +6,7 @@ import { Chip } from "../Chip";
 import { ConfirmDialog, type ConfirmState } from "../ConfirmDialog";
 
 export function GeminiCard() {
-  const { me, handleAuthError } = useAuth();
+  const { me, handleAuthError, refreshMe } = useAuth();
   const [status, setStatus] = useState<GeminiSettings | null>(null);
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -41,6 +41,9 @@ export function GeminiCard() {
       setStatus(updated);
       setModel(updated.model);
       setApiKey("");
+      if (payload.api_key) {
+        await refreshMe();
+      }
       setMsg({
         text: payload.api_key
           ? `Gemini key saved (${updated.model}). Applies to calls analyzed from now on.`
@@ -64,6 +67,7 @@ export function GeminiCard() {
       setStatus(updated);
       setModel(updated.model);
       setApiKey("");
+      await refreshMe();
       setMsg({ text: "Gemini API key removed.", isError: false });
     } catch (err) {
       if (!handleAuthError(err)) {
@@ -82,8 +86,9 @@ export function GeminiCard() {
         Gemini LLM {isOn ? <Chip severity="info">on</Chip> : null}
       </h2>
       <p className="help">
-        Optional AI analysis using your Gemini API key (unphrased objections, sentiment shifts, summaries, and
-        follow-up email drafts). Your key is encrypted at rest with <code>CALLSIGHT_SECRET_KEY</code>.
+        Optional AI analysis using your Gemini API key (unphrased objections, sentiment shifts, summaries, follow-up
+        email drafts, and semantic search by meaning). Your key is encrypted at rest with{" "}
+        <code>CALLSIGHT_SECRET_KEY</code>.
       </p>
 
       {!status ? (
