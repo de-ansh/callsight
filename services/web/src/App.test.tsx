@@ -30,6 +30,7 @@ describe("ReplayCue React UI", () => {
         session = JSON.parse(String(init.body)).token === "abcdefghijklmnopqrstuvwxzy0123456789";
         return session ? jsonResponse({ super_admin: false }) : jsonResponse({ detail: "Invalid link" }, 400);
       }
+      if (url === "/auth/platform-me") return jsonResponse({ detail: "Unauthorized" }, 401);
       if (url === "/auth/me") {
         if (!session) return jsonResponse({ detail: "Unauthorized" }, 401);
         return jsonResponse({ actor: "user:dev@example.com", org_id: "org-1", admin: true, semantic_search: false });
@@ -57,7 +58,7 @@ describe("ReplayCue React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
-    await userEvent.type(screen.getByLabelText("Work email"), "dev@example.com");
+    await userEvent.type(await screen.findByLabelText("Work email"), "dev@example.com");
     await userEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
     expect(await screen.findByRole("status")).toHaveTextContent("If this address has access");
 
