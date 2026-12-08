@@ -1,0 +1,7 @@
+[00:00] Maya: Thanks for joining. How does your team check discovery calls today?
+[00:09] Sam: Our manager reviews them manually on Fridays.
+[00:18] Sam: At that price we're above the budget I can approve this quarter.
+[00:31] Maya: The price includes support. I'll send you the itemized breakdown tomorrow.
+[00:43] Maya: Can we put a call on the calendar for Thursday?
+[00:50] Sam: Not yet. I need to see the breakdown first.
+[00:59] Maya: Understood. Thanks for your time.
