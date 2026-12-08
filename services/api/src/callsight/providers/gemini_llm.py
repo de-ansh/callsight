@@ -11,6 +11,7 @@ from ..registry import register
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 DEFAULT_MODEL = "gemini-3-flash-preview"
+DEFAULT_EMBED_MODEL = "gemini-embedding-001"
 
 
 def _http_error_message(exc: urllib.error.HTTPError) -> str:
@@ -97,3 +98,49 @@ class GeminiLLM:
         if not text:
             raise ValueError("Gemini returned no text output")
         return text
+
+
+def gemini_embed(
+    api_key: str,
+    model: str,
+    texts: list[str],
+    *,
+    task_type: str = "RETRIEVAL_DOCUMENT",
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = 60.0,
+) -> list[list[float]]:
+    """One vector per text from Gemini's batchEmbedContents endpoint."""
+    if not texts:
+        return []
+    key = api_key.strip()
+    if not key:
+        raise ValueError("Gemini API key is not configured")
+    chosen = (model or DEFAULT_EMBED_MODEL).strip()
+    url = f"{base_url.rstrip('/')}/v1beta/models/{urllib.parse.quote(chosen, safe='')}:batchEmbedContents"
+    payload = {
+        "requests": [
+            {
+                "model": f"models/{chosen}",
+                "content": {"parts": [{"text": text}]},
+                "taskType": task_type,
+            }
+            for text in texts
+        ]
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": key,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode())
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Gemini embedding error ({_http_error_message(exc)})") from exc
+    vectors = [list(item["values"]) for item in (data.get("embeddings") or [])]
+    if len(vectors) != len(texts):
+        raise ValueError(f"Gemini returned {len(vectors)} embeddings for {len(texts)} texts")
+    return vectors

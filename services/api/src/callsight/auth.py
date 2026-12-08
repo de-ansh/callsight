@@ -335,3 +335,27 @@ def settings_for_org(conn: psycopg.Connection, org_id: UUID, settings: Settings)
     if settings.llm_provider == "gemini" and cfg.get("model"):
         return replace(settings, gemini_model=model)
     return settings
+
+
+@dataclass(frozen=True)
+class EmbeddingConfig:
+    provider: str  # "ollama" or "gemini"
+    model: str
+    api_key: str = ""
+
+
+def embedding_for_org(settings: Settings, org_gemini_key: str | None = None) -> EmbeddingConfig | None:
+    """Resolve whether semantic search is active for an org and which provider/model to use."""
+    if settings.embed_provider == "none":
+        return None
+    if settings.embed_model:
+        provider = settings.embed_provider or ("gemini" if settings.embed_model.startswith("gemini-") else "ollama")
+        if provider == "gemini":
+            key = org_gemini_key or settings.gemini_api_key
+            return EmbeddingConfig("gemini", settings.embed_model, key) if key else None
+        return EmbeddingConfig("ollama", settings.embed_model)
+    if org_gemini_key:
+        return EmbeddingConfig("gemini", settings.gemini_embed_model, org_gemini_key)
+    if settings.llm_provider == "gemini" and settings.gemini_api_key:
+        return EmbeddingConfig("gemini", settings.gemini_embed_model, settings.gemini_api_key)
+    return None

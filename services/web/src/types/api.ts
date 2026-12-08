@@ -94,6 +94,7 @@ export interface CallSummary {
   id: string;
   external_id: string | null;
   source: string;
+  rep_speaker?: string | null;
   status: CallStatus;
   duration_s: number | null;
   created_at: string;

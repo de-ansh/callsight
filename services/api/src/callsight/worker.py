@@ -19,6 +19,7 @@ from . import auth, meet, recordings, remote, retention, store
 from .config import Settings
 from .models import Transcript
 from .migrate import migrate
+from .providers.gemini_llm import gemini_embed
 from .providers.ollama_llm import ollama_embed
 from .providers.text_asr import vtt_to_text
 from .registry import create, load_builtins
@@ -77,22 +78,44 @@ def process_one(settings: Settings, asr) -> bool:
     return True
 
 
-def embed_one(settings: Settings) -> bool:
-    """Embed the lines of one call that semantic search can't see yet; False when there is none."""
-    model = settings.embed_model
+def _embed_call(settings: Settings, call_id, embed_cfg: auth.EmbeddingConfig) -> bool:
     with store.connect(settings.database_url) as conn:
-        call_id = store.call_to_embed(conn, model)
-        rows = store.segments_to_embed(conn, call_id, model) if call_id else []
+        rows = store.segments_to_embed(conn, call_id, embed_cfg.model)
     if not rows:
         return False
     for start in range(0, len(rows), EMBED_BATCH):
         batch = rows[start:start + EMBED_BATCH]
         texts = [r["text"] or "-" for r in batch]  # an empty line must not stall the queue
-        vectors = ollama_embed(settings.ollama_url, model, texts)
+        if embed_cfg.provider == "gemini":
+            vectors = gemini_embed(embed_cfg.api_key, embed_cfg.model, texts, task_type="RETRIEVAL_DOCUMENT")
+        else:
+            vectors = ollama_embed(settings.ollama_url, embed_cfg.model, texts)
         with store.connect(settings.database_url) as conn:
-            store.save_embeddings(conn, call_id, model, [(r["idx"], v) for r, v in zip(batch, vectors)])
-    log.info("call %s: embedded %d lines for search", call_id, len(rows))
+            store.save_embeddings(conn, call_id, embed_cfg.model, [(r["idx"], v) for r, v in zip(batch, vectors)])
+    log.info("call %s: embedded %d lines for search (%s)", call_id, len(rows), embed_cfg.model)
     return True
+
+
+def embed_one(settings: Settings) -> bool:
+    """Embed the lines of one call that semantic search can't see yet; False when there is none."""
+    server_cfg = auth.embedding_for_org(settings)
+    if server_cfg is not None:
+        with store.connect(settings.database_url) as conn:
+            call_id = store.call_to_embed(conn, server_cfg.model)
+        if call_id and _embed_call(settings, call_id, server_cfg):
+            return True
+
+    if settings.secret_key and settings.embed_provider != "none":
+        with store.connect(settings.database_url) as conn:
+            org_ids = store.orgs_with_gemini_key(conn)
+        for org_id in org_ids:
+            with store.connect(settings.database_url) as conn:
+                org_key = auth.decrypt_org_gemini_key(conn, settings, org_id)
+                embed_cfg = auth.embedding_for_org(settings, org_key)
+                call_id = store.call_to_embed_for_org(conn, org_id, embed_cfg.model) if embed_cfg else None
+            if call_id and embed_cfg and _embed_call(settings, call_id, embed_cfg):
+                return True
+    return False
 
 
 def name_speakers(transcript: Transcript, names: dict[str, str] | None, rep: str | None
@@ -138,8 +161,9 @@ def main() -> None:
     if settings.diarization:
         log.info("speaker diarization for mono recordings: %s (%s)", settings.diarization, settings.diarization_model)
     log.info("worker ready")
-    if settings.embed_model:
-        log.info("semantic search: embedding transcripts with '%s' via %s", settings.embed_model, settings.ollama_url)
+    server_embed = auth.embedding_for_org(settings)
+    if server_embed:
+        log.info("semantic search: embedding transcripts with '%s' via %s", server_embed.model, server_embed.provider)
     if meet.configured(settings):
         log.info("Google Meet: importing transcripts every %ds", settings.meet_poll_s)
     next_purge = next_embed = next_meet = 0.0
@@ -158,11 +182,11 @@ def main() -> None:
             except Exception:  # the database or Google down: transcription must carry on
                 log.exception("Google Meet sync failed; retrying next round")
             next_meet = time.monotonic() + settings.meet_poll_s
-        if settings.embed_model and time.monotonic() >= next_embed:  # transcription goes first
+        if (server_embed or settings.secret_key) and settings.embed_provider != "none" and time.monotonic() >= next_embed:
             try:
                 if embed_one(settings):
                     continue
-            except Exception:  # Ollama down or the model not pulled: transcription must carry on
+            except Exception:  # embedding server down or rate-limited: transcription must carry on
                 log.exception("embedding for search failed; retrying in %ds", EMBED_RETRY_S)
                 next_embed = time.monotonic() + EMBED_RETRY_S
         time.sleep(IDLE_SLEEP_S)

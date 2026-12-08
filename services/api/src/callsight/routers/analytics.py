@@ -6,7 +6,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .. import store
+from .. import auth, store
 from ..auth import Principal
 from ..config import Settings
 from ..deps import database_url, require_admin, require_read
@@ -25,15 +25,28 @@ def search(
     from .. import api as _api
 
     settings = Settings.from_env()
-    if not settings.embed_model:
-        raise HTTPException(status_code=503, detail="Semantic search is off: set CALLSIGHT_EMBED_MODEL")
+    org_gemini_key = None
+    if settings.database_url and settings.secret_key:
+        with store.connect(settings.database_url) as conn:
+            org_gemini_key = auth.decrypt_org_gemini_key(conn, settings, principal.org_id)
+    embed_cfg = auth.embedding_for_org(settings, org_gemini_key)
+    if embed_cfg is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Semantic search is off: set CALLSIGHT_EMBED_MODEL or configure a Gemini API key",
+        )
     try:
-        vector = _api.ollama_embed(settings.ollama_url, settings.embed_model, [q.strip()], timeout=30)[0]
-    except (OSError, ValueError, KeyError) as exc:  # urllib errors are OSErrors
+        if embed_cfg.provider == "gemini":
+            vector = _api.gemini_embed(
+                embed_cfg.api_key, embed_cfg.model, [q.strip()], task_type="RETRIEVAL_QUERY", timeout=30
+            )[0]
+        else:
+            vector = _api.ollama_embed(settings.ollama_url, embed_cfg.model, [q.strip()], timeout=30)[0]
+    except (OSError, ValueError, RuntimeError, KeyError) as exc:  # urllib/HTTP errors
         log.warning("search embedding failed: %s", exc)
         raise HTTPException(status_code=502, detail="The embedding server didn't answer; try again shortly") from exc
     with store.connect(database_url(settings)) as conn:
-        return store.semantic_search(conn, principal.org_id, settings.embed_model, vector, limit)
+        return store.semantic_search(conn, principal.org_id, embed_cfg.model, vector, limit)
 
 
 @router.get("/trends")

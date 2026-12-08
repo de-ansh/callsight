@@ -569,8 +569,14 @@ describe("ReplayCue React UI", () => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
       if (url === "/auth/me") {
-        return jsonResponse({ actor: "key:admin", org_id: "org-1", admin: true, semantic_search: false });
+        return jsonResponse({
+          actor: "key:admin",
+          org_id: "org-1",
+          admin: true,
+          semantic_search: geminiState.configured,
+        });
       }
+      if (url.startsWith("/v1/calls")) return jsonResponse([]);
       if (url === "/v1/settings") return jsonResponse({ competitors: [], trackers: [] });
       if (url === "/v1/settings/gemini" && init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
@@ -605,10 +611,16 @@ describe("ReplayCue React UI", () => {
       await within(geminiSection).findByText(/Gemini key saved \(gemini-3-flash-preview\)/),
     ).toBeInTheDocument();
 
-    await userEvent.click(within(geminiSection).getByRole("button", { name: "Remove key" }));
+    // Saving Gemini key updates semantic_search so the Meaning toggle appears on Calls
+    await userEvent.click(screen.getByRole("link", { name: "Calls" }));
+    expect(await screen.findByRole("button", { name: "Meaning" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("link", { name: "Settings" }));
+    const geminiAfterReturn = await screen.findByRole("region", { name: "Gemini LLM" });
+    await userEvent.click(await within(geminiAfterReturn).findByRole("button", { name: "Remove key" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove key" }));
 
-    expect(await within(geminiSection).findByText("Gemini API key removed.")).toBeInTheDocument();
+    expect(await within(geminiAfterReturn).findByText("Gemini API key removed.")).toBeInTheDocument();
   });
 });

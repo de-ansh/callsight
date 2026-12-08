@@ -19,6 +19,7 @@ from . import __version__, auth, sso
 from .config import Settings
 from .deps import require_admin, require_ingest, require_key  # re-exported for test overrides
 from .migrate import migrate
+from .providers.gemini_llm import gemini_embed  # re-exported for test overrides
 from .providers.ollama_llm import ollama_embed  # re-exported for test overrides
 from .routers import analytics, calls, connectors, deals, health, imports, reviews, settings
 
@@ -148,6 +149,7 @@ __all__ = [
     "MAX_UPLOAD_BYTES",
     "UPLOAD_PATH",
     "app",
+    "gemini_embed",
     "ollama_embed",
     "require_admin",
     "require_key",
