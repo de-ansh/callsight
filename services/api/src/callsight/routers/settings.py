@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .. import auth, store
+from .. import auth, scorecard, store
 from ..auth import Principal
 from ..config import Settings
-from ..deps import database_url, require_admin, require_key
+from ..deps import database_url, require_admin, require_workspace
 from ..providers import gemini_llm
-from ..schemas import AdminGrant, GeminiSettingsIn, GeminiSettingsOut, KeyCreate, OrgSettings
+from ..schemas import AdminGrant, GeminiSettingsIn, GeminiSettingsOut, KeyCreate, OrgSettings, ScorecardUpdate
 
 router = APIRouter(prefix="/v1", tags=["settings"])
 
 
 @router.get("/settings")
-def get_settings(principal: Principal = Depends(require_key)) -> OrgSettings:
+def get_settings(principal: Principal = Depends(require_workspace)) -> OrgSettings:
     """This organization's settings."""
     with store.connect(database_url(Settings.from_env())) as conn:
         return OrgSettings(
@@ -27,7 +27,7 @@ def get_settings(principal: Principal = Depends(require_key)) -> OrgSettings:
 
 
 @router.put("/settings")
-def put_settings(body: OrgSettings, principal: Principal = Depends(require_key)) -> OrgSettings:
+def put_settings(body: OrgSettings, principal: Principal = Depends(require_workspace)) -> OrgSettings:
     """Replace the settings sent; ones left out are kept. Competitors apply to calls analyzed from now
     on; trackers apply at once, to every call."""
     changes: dict = {}
@@ -48,19 +48,45 @@ def put_settings(body: OrgSettings, principal: Principal = Depends(require_key))
         )
 
 
+@router.get("/settings/scorecard")
+def get_scorecard(principal: Principal = Depends(require_workspace)) -> dict:
+    """Return the active coaching rubric and built-in defaults."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        return scorecard.rubric_settings(store.org_scorecard_weights(conn, principal.org_id))
+
+
+@router.put("/settings/scorecard")
+def put_scorecard(body: ScorecardUpdate, principal: Principal = Depends(require_admin)) -> dict:
+    """Change weights for future analysis and re-analysis in this workspace."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        store.set_org_scorecard_weights(conn, principal.org_id, body.weights)
+        store.audit(conn, principal.org_id, principal.actor, "settings.scorecard", details={"weights": body.weights})
+    return scorecard.rubric_settings(body.weights)
+
+
 @router.get("/access")
-def access(principal: Principal = Depends(require_key)) -> dict:
+def access(principal: Principal = Depends(require_workspace)) -> dict:
     """This organization's API keys, allowed sign-in domains, admins and recent sign-ins."""
     with store.connect(database_url(Settings.from_env())) as conn:
         return store.access_overview(conn, principal.org_id)
 
 
 @router.post("/keys", status_code=201)
-def create_key(body: KeyCreate, principal: Principal = Depends(require_admin)) -> dict:
+def create_key(body: KeyCreate, response: Response, principal: Principal = Depends(require_admin)) -> dict:
     """Admins: create an API key. The key is in this response only; just its hash is stored."""
+    if body.admin and body.purpose != "workspace":
+        raise HTTPException(status_code=422, detail="An admin key must have workspace access")
+    response.headers["Cache-Control"] = "no-store"
+    expires_at = auth.key_expiry(body.expires_in_days)
     with store.connect(database_url(Settings.from_env())) as conn:
-        key, key_id = auth.add_key(conn, principal.org_id, body.name, body.admin, principal.actor)
-    return {"id": key_id, "name": body.name, "admin": body.admin, "key": key}
+        key, key_id = auth.add_key(
+            conn, principal.org_id, body.name, body.admin, principal.actor,
+            purpose=body.purpose, expires_at=expires_at,
+        )
+    return {
+        "id": key_id, "name": body.name, "admin": body.admin, "key": key,
+        "purpose": body.purpose, "expires_at": expires_at,
+    }
 
 
 @router.delete("/keys/{key_id}", status_code=204)
@@ -120,7 +146,7 @@ def _gemini_status(conn, org_id, settings: Settings) -> GeminiSettingsOut:
 
 
 @router.get("/settings/gemini")
-def get_gemini_settings(principal: Principal = Depends(require_key)) -> GeminiSettingsOut:
+def get_gemini_settings(principal: Principal = Depends(require_workspace)) -> GeminiSettingsOut:
     """Return non-secret Gemini LLM configuration status for this organization."""
     settings = Settings.from_env()
     with store.connect(database_url(settings)) as conn:

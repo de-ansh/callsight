@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../../api/endpoints";
 import { useAuth } from "../../context/AuthContext";
-import type { AccessOverview } from "../../types/api";
+import type { AccessOverview, ApiKeyPurpose } from "../../types/api";
 import { fmtDate, fmtDay } from "../../utils/format";
 import { ConfirmDialog, type ConfirmState } from "../ConfirmDialog";
+
+const KEY_PURPOSES = {
+  import: { label: "Import calls", help: "Submit audio or transcripts without access to workspace calls." },
+  read: { label: "Read calls", help: "Read calls and recordings and query call analytics." },
+  export: { label: "Export CSV", help: "Download workspace calls and insights as CSV." },
+  workspace: { label: "Workspace sign-in", help: "Sign in to the app as a member. Admins should use SSO or a server-issued admin key." },
+} satisfies Record<ApiKeyPurpose, { label: string; help: string }>;
 
 export function AccessCard() {
   const { me, handleAuthError } = useAuth();
@@ -18,7 +25,11 @@ export function AccessCard() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
 
   const [newKeyName, setNewKeyName] = useState("");
-  const [newKeyAdmin, setNewKeyAdmin] = useState(false);
+  const [keyPurpose, setKeyPurpose] = useState<ApiKeyPurpose>("import");
+  const [lifetime, setLifetime] = useState(30);
+  const [createdKey, setCreatedKey] = useState<{ key: string; expires_at: string } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
   const [newAdminEmail, setNewAdminEmail] = useState("");
 
   const load = useCallback(async () => {
@@ -53,22 +64,30 @@ export function AccessCard() {
     }
   };
 
-  const handleCreateKey = (e: FormEvent) => {
+  const handleCreateKey = async (e: FormEvent) => {
     e.preventDefault();
     const name = newKeyName.trim();
-    const admin = newKeyAdmin;
-    void runAction(async () => {
-      const r = await api.createKey({ name, admin });
+    if (!name || creating || createdKey) return;
+    setCreating(true);
+    setCopyMessage("");
+    await runAction(async () => {
+      const result = await api.createKey({ name, purpose: keyPurpose, expires_in_days: lifetime });
       setNewKeyName("");
-      setNewKeyAdmin(false);
-      return (
-        <>
-          {"Key created. Copy it now, it won't be shown again: "}
-          <code>{r.key}</code>
-        </>
-      );
+      setCreatedKey(result);
+      return "API key created.";
     });
+    setCreating(false);
   };
+
+  async function copyKey() {
+    if (!createdKey) return;
+    try {
+      await navigator.clipboard.writeText(createdKey.key);
+      setCopyMessage("Copied.");
+    } catch {
+      setCopyMessage("Select the key field and copy it manually.");
+    }
+  }
 
   const handleGrantAdmin = (e: FormEvent) => {
     e.preventDefault();
@@ -105,8 +124,8 @@ export function AccessCard() {
                 <thead>
                   <tr>
                     <th>Name</th>
-                    <th>Role</th>
-                    <th>Created</th>
+                    <th>Access</th>
+                    <th>Expires</th>
                     <th>Status</th>
                     {isAdmin && <th />}
                   </tr>
@@ -115,13 +134,15 @@ export function AccessCard() {
                   {overview.keys.map((k) => (
                     <tr key={k.id}>
                       <td>{k.name}</td>
-                      <td>{k.admin ? "admin" : "member"}</td>
-                      <td>{fmtDay(k.created_at)}</td>
+                      <td>{k.admin ? "Admin" : KEY_PURPOSES[k.purpose ?? "workspace"].label}</td>
+                      <td>{k.expires_at ? fmtDay(k.expires_at) : "No expiry"}</td>
                       <td>
                         {k.revoked_at ? (
                           <span className="meta">{`revoked ${fmtDay(k.revoked_at)}`}</span>
+                        ) : k.expired ? (
+                          <span className="meta">Expired</span>
                         ) : (
-                          <span className="status st-done">active</span>
+                          <span className="status st-done">Active</span>
                         )}
                       </td>
                       {isAdmin && (
@@ -159,34 +180,43 @@ export function AccessCard() {
             <p className="meta">No keys.</p>
           )}
 
-          {isAdmin && (
-            <form style={{ marginTop: 8 }} onSubmit={handleCreateKey}>
-              <label htmlFor="new-key-name">New key name</label>
-              <input
-                type="text"
-                id="new-key-name"
-                maxLength={80}
-                placeholder="e.g. ci-bot or a person's name"
-                required
-                value={newKeyName}
-                onChange={(e) => setNewKeyName(e.target.value)}
-              />
-              <label style={{ display: "block", marginTop: 8 }}>
-                <input
-                  type="checkbox"
-                  id="new-key-admin"
-                  checked={newKeyAdmin}
-                  onChange={(e) => setNewKeyAdmin(e.target.checked)}
-                />{" "}
-                Admin (can manage access)
-              </label>
-              <div style={{ marginTop: 8 }}>
-                <button className="btn primary" type="submit">
-                  Create key
+          {isAdmin && (createdKey ? (
+            <section className="subcard" aria-label="New API key">
+              <h3>Copy your API key</h3>
+              <p className="help">It expires {fmtDay(createdKey.expires_at)} and is shown only here.</p>
+              <label htmlFor="created-key">API key</label>
+              <input id="created-key" type="text" readOnly value={createdKey.key} onFocus={(e) => e.target.select()} />
+              <div className="scorecard-actions">
+                <button type="button" className="btn primary" onClick={() => void copyKey()}>Copy key</button>
+                <button type="button" className="btn" onClick={() => {
+                  setCreatedKey(null);
+                  setCopyMessage("");
+                }}>Done</button>
+              </div>
+              {copyMessage && <p className="help" role="status">{copyMessage}</p>}
+            </section>
+          ) : (
+            <form className="subcard" onSubmit={(event) => void handleCreateKey(event)}>
+              <h3>Create an API key</h3>
+              <label htmlFor="new-key-name">Key name</label>
+              <input type="text" id="new-key-name" maxLength={80} placeholder="e.g. Meeting importer"
+                required value={newKeyName} onChange={(event) => setNewKeyName(event.target.value)} />
+              <label htmlFor="key-purpose">Purpose</label>
+              <select id="key-purpose" value={keyPurpose} onChange={(event) => setKeyPurpose(event.target.value as ApiKeyPurpose)}>
+                {Object.entries(KEY_PURPOSES).map(([purpose, { label }]) => <option key={purpose} value={purpose}>{label}</option>)}
+              </select>
+              <p className="help">{KEY_PURPOSES[keyPurpose].help}</p>
+              <label htmlFor="key-lifetime">Expires in</label>
+              <select id="key-lifetime" value={lifetime} onChange={(event) => setLifetime(Number(event.target.value))}>
+                {[7, 30, 90, 365].map((days) => <option key={days} value={days}>{days} days</option>)}
+              </select>
+              <div className="scorecard-actions">
+                <button className="btn primary" type="submit" disabled={creating || !newKeyName.trim()}>
+                  {creating ? "Creating…" : "Create key"}
                 </button>
               </div>
             </form>
-          )}
+          ))}
 
           <h2 style={{ marginTop: 16 }}>Single sign-on domains</h2>
           {overview.domains.length ? (

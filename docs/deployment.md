@@ -6,7 +6,7 @@ required secrets, backups. Everything here was run end to end before release (se
 ## 1. Prepare
 
 ```bash
-git clone https://github.com/de-ansh/callsight && cd callsight
+git clone https://github.com/de-ansh/replaycue && cd replaycue
 cp .env.example .env
 ```
 

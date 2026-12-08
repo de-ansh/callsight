@@ -54,7 +54,7 @@ def test_another_org_cannot_delete(settings, client):
 
     call_id = client.post("/v1/analyze", json={"transcript": TRANSCRIPT}).json()["id"]
     with store.connect(DB_URL) as conn:
-        other_key = auth.create_key(conn, f"pytest-other-{uuid.uuid4().hex[:8]}", "intruder")
+        other_key = auth.create_key(conn, f"pytest-other-{uuid.uuid4().hex[:8]}", "intruder", admin=True)
     other = TestClient(app, headers={"authorization": f"Bearer {other_key}"})
     assert other.delete(f"/v1/calls/{call_id}").status_code == 404
     assert client.get(f"/v1/calls/{call_id}").status_code == 200

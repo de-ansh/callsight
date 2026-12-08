@@ -25,6 +25,7 @@ def whoami(principal: Principal = Depends(require_key)) -> dict:
         "org_id": principal.org_id,
         "admin": principal.admin,
         "semantic_search": auth.embedding_for_org(settings, org_gemini_key) is not None,
+        **({"subject": principal.subject, "key_purpose": principal.purpose} if principal.key_id else {}),
     }
 
 

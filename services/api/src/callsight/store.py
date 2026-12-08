@@ -190,7 +190,8 @@ def access_overview(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any]:
     """Who can get in: API keys (never their hashes), allowed sign-in domains, admins, recent sign-ins."""
     return {
         "keys": conn.execute(
-            "SELECT id, name, admin, created_at, revoked_at FROM api_keys WHERE org_id = %s"
+            "SELECT id, name, admin, purpose, created_at, revoked_at, expires_at,"
+            " (expires_at IS NOT NULL AND expires_at <= now()) AS expired FROM api_keys WHERE org_id = %s"
             " ORDER BY revoked_at NULLS FIRST, created_at DESC",
             (org_id,),
         ).fetchall(),
@@ -250,8 +251,9 @@ def set_org_competitors(conn: psycopg.Connection, org_id: UUID, competitors: lis
         conn.execute("UPDATE orgs SET competitors = %s WHERE id = %s", (competitors, org_id))
 
 
-def add_comment(conn: psycopg.Connection, org_id: UUID, call_id: UUID, segment_idx: int, author: str, body: str
-                ) -> dict[str, Any] | None:
+def add_comment(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, segment_idx: int, author: str, subject: str, body: str,
+) -> dict[str, Any] | None:
     """A comment on one line of this org's call; None if the call or line doesn't exist."""
     with conn.transaction():
         ok = conn.execute(
@@ -261,23 +263,25 @@ def add_comment(conn: psycopg.Connection, org_id: UUID, call_id: UUID, segment_i
         if not ok:
             return None
         row = conn.execute(
-            "INSERT INTO call_comments (org_id, call_id, segment_idx, author, body) VALUES (%s, %s, %s, %s, %s)"
-            " RETURNING id, segment_idx AS segment_id, author, body, created_at",
-            (org_id, call_id, segment_idx, author, body),
+            "INSERT INTO call_comments (org_id, call_id, segment_idx, author, author_subject, body)"
+            " VALUES (%s, %s, %s, %s, %s, %s)"
+            " RETURNING id, segment_idx AS segment_id, author, author_subject, body, created_at",
+            (org_id, call_id, segment_idx, author, subject, body),
         ).fetchone()
         audit(conn, org_id, author, "comment.create", str(call_id), {"comment": str(row["id"])})
     return row
 
 
-def delete_comment(conn: psycopg.Connection, org_id: UUID, call_id: UUID, comment_id: UUID, actor: str, admin: bool
-                   ) -> bool | None:
+def delete_comment(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, comment_id: UUID, actor: str, subject: str, admin: bool,
+) -> bool | None:
     """True if deleted; None if there's no such comment; False if it is someone else's and actor isn't an admin."""
     with conn.transaction():
-        row = conn.execute("SELECT author FROM call_comments WHERE id = %s AND call_id = %s AND org_id = %s",
+        row = conn.execute("SELECT author_subject FROM call_comments WHERE id = %s AND call_id = %s AND org_id = %s",
                            (comment_id, call_id, org_id)).fetchone()
         if row is None:
             return None
-        if row["author"] != actor and not admin:
+        if row["author_subject"] != subject and not admin:
             return False
         conn.execute("DELETE FROM call_comments WHERE id = %s", (comment_id,))
         audit(conn, org_id, actor, "comment.delete", str(call_id), {"comment": str(comment_id)})
@@ -846,7 +850,7 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         (call_id,),
     ).fetchall()
     comments = conn.execute(
-        "SELECT id, segment_idx AS segment_id, author, body, created_at FROM call_comments"
+        "SELECT id, segment_idx AS segment_id, author, author_subject, body, created_at FROM call_comments"
         " WHERE call_id = %s ORDER BY segment_idx, created_at", (call_id,),
     ).fetchall()
     return {
@@ -869,6 +873,18 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "deal": {"id": call["deal_id"], "name": call["deal_name"], "crm_note_ref": call["crm_note_ref"]}
         if call["deal_id"] else None,
     }
+
+
+def org_scorecard_weights(conn: psycopg.Connection, org_id: UUID) -> dict[str, int] | None:
+    row = conn.execute("SELECT scorecard_weights FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    return row["scorecard_weights"] if row else None
+
+
+def set_org_scorecard_weights(conn: psycopg.Connection, org_id: UUID, weights: dict[str, int] | None) -> None:
+    conn.execute(
+        "UPDATE orgs SET scorecard_weights = %s WHERE id = %s",
+        (Jsonb(weights) if weights is not None else None, org_id),
+    )
 
 
 def org_gemini_config(conn: psycopg.Connection, org_id: UUID) -> dict[str, str | None]:

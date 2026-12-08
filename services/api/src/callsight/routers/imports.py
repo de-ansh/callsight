@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from .. import store
 from ..auth import Principal
 from ..config import Settings
-from ..deps import database_url, require_key
+from ..deps import database_url, require_workspace
 
 router = APIRouter(prefix="/v1", tags=["imports"])
 
@@ -18,7 +18,7 @@ def list_imports(
     status: Literal["queued", "processing", "done", "failed"] | None = None,
     limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_workspace),
 ) -> dict:
     with store.connect(database_url(Settings.from_env())) as conn:
         rows = store.list_imports(conn, principal.org_id, status, limit + 1, offset)
@@ -26,7 +26,7 @@ def list_imports(
 
 
 @router.get("/imports/{call_id}/history")
-def import_history(call_id: UUID, principal: Principal = Depends(require_key)) -> dict:
+def import_history(call_id: UUID, principal: Principal = Depends(require_workspace)) -> dict:
     with store.connect(database_url(Settings.from_env())) as conn:
         history = store.import_history(conn, principal.org_id, call_id)
     if history is None:
@@ -35,7 +35,7 @@ def import_history(call_id: UUID, principal: Principal = Depends(require_key)) -
 
 
 @router.post("/imports/{call_id}/retry", status_code=202)
-def retry_import(call_id: UUID, principal: Principal = Depends(require_key)) -> dict:
+def retry_import(call_id: UUID, principal: Principal = Depends(require_workspace)) -> dict:
     with store.connect(database_url(Settings.from_env())) as conn:
         if not store.retry_import(conn, principal.org_id, call_id):
             if not conn.execute(

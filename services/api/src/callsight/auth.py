@@ -9,7 +9,9 @@ import hmac
 import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+from typing import Literal
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import UUID
@@ -24,14 +26,22 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 KEY_PREFIX = "cs_"
-RECORDING_LINK_TTL_S = 6 * 3600
+RECORDING_LINK_TTL_S = 15 * 60
+KeyPurpose = Literal["workspace", "import", "read", "export"]
 
 
 @dataclass(frozen=True)
 class Principal:
     org_id: UUID
     actor: str  # for the audit log, e.g. "key:laptop"
-    admin: bool = False  # may manage keys, domains and admins from the UI
+    admin: bool = False
+    key_id: UUID | None = None
+    purpose: KeyPurpose = "workspace"
+    session_id: UUID | None = None
+
+    @property
+    def subject(self) -> str:
+        return f"api-key:{self.key_id}" if self.key_id else self.actor
 
 
 def hash_key(key: str) -> str:
@@ -44,25 +54,38 @@ def _org_id(conn: psycopg.Connection, org_name: str) -> UUID:
     return conn.execute("SELECT id FROM orgs WHERE name = %s", (org_name,)).fetchone()["id"]
 
 
-def add_key(conn: psycopg.Connection, org_id: UUID, key_name: str, admin: bool, actor: str) -> tuple[str, UUID]:
+def add_key(
+    conn: psycopg.Connection, org_id: UUID, key_name: str, admin: bool, actor: str, *,
+    purpose: KeyPurpose = "workspace", expires_at: datetime | None = None,
+) -> tuple[str, UUID]:
     """Create an API key in an org. Returns (key, id); only the key's hash is stored."""
     key = KEY_PREFIX + secrets.token_urlsafe(32)
     with conn.transaction():
         key_id = conn.execute(
-            "INSERT INTO api_keys (org_id, name, key_hash, admin) VALUES (%s, %s, %s, %s) RETURNING id",
-            (org_id, key_name, hash_key(key), admin),
+            "INSERT INTO api_keys (org_id, name, key_hash, admin, purpose, expires_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+            (org_id, key_name, hash_key(key), admin, purpose, expires_at),
         ).fetchone()["id"]
         conn.execute(
             "INSERT INTO audit_log (org_id, actor, action, target, details) VALUES (%s, %s, 'key.create', %s, %s)",
-            (org_id, actor, key_name, Jsonb({"admin": admin})),
+            (org_id, actor, key_name, Jsonb({
+                "admin": admin, "key_id": str(key_id), "purpose": purpose,
+                "expires_at": expires_at.isoformat() if expires_at else None,
+            })),
         )
     return key, key_id
 
 
-def create_key(conn: psycopg.Connection, org_name: str, key_name: str, admin: bool = False) -> str:
+def create_key(
+    conn: psycopg.Connection, org_name: str, key_name: str, admin: bool = False, *,
+    purpose: KeyPurpose = "workspace", expires_at: datetime | None = None,
+) -> str:
     """Create an API key for an org (creating the org if needed). Returns the key; only its hash is stored."""
     with conn.transaction():
-        return add_key(conn, _org_id(conn, org_name), key_name, admin, "admin-cli")[0]
+        return add_key(
+            conn, _org_id(conn, org_name), key_name, admin, "admin-cli",
+            purpose=purpose, expires_at=expires_at,
+        )[0]
 
 
 def revoke_key_id(conn: psycopg.Connection, org_id: UUID, key_id: UUID, actor: str) -> str | None:
@@ -91,9 +114,57 @@ def revoke_key(conn: psycopg.Connection, org_name: str, key_name: str) -> int:
 
 def principal_for_key(conn: psycopg.Connection, key: str) -> Principal | None:
     row = conn.execute(
-        "SELECT org_id, name, admin FROM api_keys WHERE key_hash = %s AND revoked_at IS NULL", (hash_key(key),)
+        "SELECT id, org_id, name, admin, purpose FROM api_keys WHERE key_hash = %s AND revoked_at IS NULL"
+        " AND (expires_at IS NULL OR expires_at > now())", (hash_key(key),)
     ).fetchone()
-    return Principal(row["org_id"], f"key:{row['name']}", row["admin"]) if row else None
+    return Principal(row["org_id"], f"key:{row['name']}", row["admin"], row["id"], row["purpose"]) if row else None
+
+
+def principal_for_key_id(conn: psycopg.Connection, org_id: UUID, key_id: UUID) -> Principal | None:
+    row = conn.execute(
+        "SELECT name, admin, purpose FROM api_keys WHERE id = %s AND org_id = %s AND revoked_at IS NULL"
+        " AND (expires_at IS NULL OR expires_at > now())", (key_id, org_id),
+    ).fetchone()
+    return Principal(org_id, f"key:{row['name']}", row["admin"], key_id, row["purpose"]) if row else None
+
+
+def start_browser_session(
+    conn: psycopg.Connection, org_id: UUID, hours: int, *, email: str | None = None, key_id: UUID | None = None,
+) -> str:
+    token = secrets.token_urlsafe(32)
+    conn.execute("DELETE FROM browser_sessions WHERE expires_at <= now()")
+    conn.execute(
+        "INSERT INTO browser_sessions (org_id, token_hash, email, api_key_id, expires_at)"
+        " VALUES (%s, %s, %s, %s, now() + make_interval(hours => %s))",
+        (org_id, hash_key(token), email, key_id, hours),
+    )
+    return token
+
+
+def end_browser_session(conn: psycopg.Connection, token: str) -> None:
+    conn.execute("DELETE FROM browser_sessions WHERE token_hash = %s", (hash_key(token),))
+
+
+def browser_principal(conn: psycopg.Connection, *, token: str) -> Principal | None:
+    row = conn.execute(
+        "SELECT id, org_id, email, api_key_id FROM browser_sessions"
+        " WHERE expires_at > now() AND token_hash = %s",
+        (hash_key(token),),
+    ).fetchone()
+    if not row:
+        return None
+    org_id = row["org_id"]
+    if row["api_key_id"]:
+        principal = principal_for_key_id(conn, org_id, row["api_key_id"])
+        return replace(principal, session_id=row["id"]) if principal and principal.purpose == "workspace" else None
+    email = row["email"]
+    if org_for_email(conn, email) != org_id:
+        return None
+    return Principal(org_id, f"user:{email}", is_email_admin(conn, org_id, email), session_id=row["id"])
+
+
+def key_expiry(days: int) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(days=days)
 
 
 # --- single sign-on: email domain -> organization -----------------------------------------
@@ -216,7 +287,7 @@ def sign_recording(call_id: UUID, org_id: UUID, actor: str, secret: str, now: fl
 
 
 def verify_recording(call_id: UUID, org_id: UUID, actor: str, expires: int, sig: str, secret: str) -> bool:
-    if expires < time.time():
+    if expires < time.time() or not re.fullmatch(r"[a-f0-9]{64}", sig):
         return False
     return hmac.compare_digest(_link_sig(call_id, org_id, actor, expires, secret), sig)
 
@@ -248,13 +319,14 @@ def decrypt_org_gemini_key(conn: psycopg.Connection, settings: Settings, org_id:
 
 
 def settings_for_org(conn: psycopg.Connection, org_id: UUID, settings: Settings) -> Settings:
-    """Apply org-level Gemini key/model overrides on top of server settings."""
+    """Apply the workspace scorecard and Gemini overrides on top of server settings."""
     if conn is None:
         return settings
     from dataclasses import replace
 
     from . import store
 
+    settings = replace(settings, scorecard_weights=store.org_scorecard_weights(conn, org_id))
     cfg = store.org_gemini_config(conn, org_id)
     key = decrypt_org_gemini_key(conn, settings, org_id)
     model = cfg.get("model") or settings.gemini_model

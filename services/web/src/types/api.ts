@@ -16,6 +16,8 @@ export interface AuthMe {
   org_id: string | null;
   admin: boolean;
   semantic_search: boolean;
+  subject?: string;
+  key_purpose?: ApiKeyPurpose;
 }
 
 export interface EvidenceItem {
@@ -44,11 +46,17 @@ export interface CommentItem {
   id: string;
   segment_id: number;
   author: string;
+  author_subject?: string | null;
   body: string;
   created_at: string;
 }
 
+export interface ScorecardSettings {
+  criteria: { key: string; label: string; description: string; weight: number; default_weight: number }[];
+}
+
 export interface RubricRow {
+  explanation?: string;
   label: string;
   points: number;
   weight: number;
@@ -242,6 +250,8 @@ export interface ConnectorsStatus {
   };
 }
 
+export type ApiKeyPurpose = "workspace" | "import" | "read" | "export";
+
 export interface AccessOverview {
   keys: Array<{
     id: string;
@@ -249,6 +259,9 @@ export interface AccessOverview {
     admin: boolean;
     created_at: string;
     revoked_at: string | null;
+    purpose?: ApiKeyPurpose;
+    expires_at?: string | null;
+    expired?: boolean;
   }>;
   domains: Array<{
     domain: string;

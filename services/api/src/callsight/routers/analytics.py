@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from .. import auth, store
 from ..auth import Principal
 from ..config import Settings
-from ..deps import database_url, require_key
+from ..deps import database_url, require_admin, require_read
 
 router = APIRouter(prefix="/v1", tags=["analytics"])
 log = logging.getLogger("callsight.api")
@@ -19,7 +19,7 @@ log = logging.getLogger("callsight.api")
 def search(
     q: str = Query(..., min_length=1, max_length=200, description="What to look for, in plain words"),
     limit: int = Query(20, ge=1, le=100),
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_read),
 ) -> dict:
     """Transcript lines across this organization's calls closest in meaning to `q`, best first."""
     from .. import api as _api
@@ -50,7 +50,7 @@ def search(
 
 
 @router.get("/trends")
-def get_trends(days: int = Query(30, ge=1, le=365), principal: Principal = Depends(require_key)) -> dict:
+def get_trends(days: int = Query(30, ge=1, le=365), principal: Principal = Depends(require_read)) -> dict:
     """Patterns across this organization's finished calls in the last `days` days."""
     with store.connect(database_url(Settings.from_env())) as conn:
         return store.trends(conn, principal.org_id, days)
@@ -60,7 +60,7 @@ def get_trends(days: int = Query(30, ge=1, le=365), principal: Principal = Depen
 def audit_log(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    principal: Principal = Depends(require_key),
+    principal: Principal = Depends(require_admin),
 ) -> list[dict]:
     """Who created or read what in this organization, newest first."""
     with store.connect(database_url(Settings.from_env())) as conn:

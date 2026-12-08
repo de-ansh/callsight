@@ -24,7 +24,7 @@ def org():
 
     name = f"pytest-{uuid.uuid4().hex[:8]}"
     with store.connect(DB_URL) as conn:
-        key = auth.create_key(conn, name, "pytest")
+        key = auth.create_key(conn, name, "pytest", admin=True)
         row = conn.execute("SELECT id, webhook_secret FROM orgs WHERE name = %s", (name,)).fetchone()
     return {"name": name, "id": row["id"], "key": key, "webhook_secret": row["webhook_secret"]}
 

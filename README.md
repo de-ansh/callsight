@@ -1,4 +1,4 @@
-# Callsight
+# ReplayCue
 
 Self-hostable, open-source conversation intelligence for sales and customer calls.
 Feed it a call, get back a summary and flagged risks (pricing objections, competitor
@@ -12,12 +12,12 @@ transcript lines that support it.
 > been measured on synthetic calls so far. Run it behind a reverse proxy for TLS and rate
 > limiting. See the [roadmap](docs/roadmap.md).
 
-![A call in Callsight: summary, talk share, a flagged pricing concern linked to the transcript line it came from](docs/images/call.png)
+![ReplayCue review workspace: a fictional pricing objection linked to the buyer’s words at 07:42](docs/images/replaycue-call.png)
 
 ## Why
 
 Conversation-intelligence tools are sold per seat and keep your recordings on someone
-else's servers. The software around the models is the replaceable part. Callsight aims
+else's servers. The software around the models is the replaceable part. ReplayCue aims
 to be a self-hosted alternative where you choose the models and keep the data. Today that means
 local models through Ollama; nothing leaves your servers.
 
@@ -94,8 +94,12 @@ cp .env.example .env          # then change the passwords and set CALLSIGHT_SECR
 docker compose up --build     # API on http://localhost:8000
 docker compose --profile local-llm up   # also start Ollama (set CALLSIGHT_LLM_PROVIDER=ollama)
 
-# Create an API key (the org is created if it does not exist; the key is shown once):
+# Create a workspace key (expires in 30 days; the secret is printed once):
 docker compose exec api python -m callsight.admin create-key --org acme --name alice
+
+# Example: an import-only integration key, expiring in 90 days:
+docker compose exec api python -m callsight.admin create-key --org acme --name nightly-import \
+  --purpose import --expires-in-days 90
 ```
 
 Open http://localhost:8000, enter the key, then upload recordings, paste transcripts and browse
@@ -110,7 +114,7 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
 
 - **Single sign-on (OpenID Connect).** People sign in to the web UI with their company account
   from any OIDC provider (Google Workspace, Microsoft Entra ID, Okta, Auth0, Keycloak, Authentik):
-  1. Register callsight with the provider. Redirect URI: `<CALLSIGHT_PUBLIC_URL>/auth/callback`;
+  1. Register ReplayCue with the provider. Redirect URI: `<CALLSIGHT_PUBLIC_URL>/auth/callback`;
      scopes: `openid email profile`.
   2. Set `CALLSIGHT_OIDC_ISSUER`, `CALLSIGHT_OIDC_CLIENT_ID`, `CALLSIGHT_OIDC_CLIENT_SECRET`,
      `CALLSIGHT_PUBLIC_URL` and `CALLSIGHT_SECRET_KEY`.
@@ -122,25 +126,33 @@ curl -s localhost:8000/v1/analyze -H "Authorization: Bearer $KEY" -H 'content-ty
   Add `<CALLSIGHT_PUBLIC_URL>/auth/callback` as a second redirect URI on that client.
 
   Only **verified** emails at an allowed domain get in. Some providers don't send
-  `email_verified` by default (check Microsoft Entra ID's optional claims); callsight refuses
-  those sign-ins until it is sent. Sessions last 8 hours in an HttpOnly, SameSite=Lax cookie
+  `email_verified` by default (check Microsoft Entra ID's optional claims); ReplayCue refuses
+  those sign-ins until it is sent. Browser sessions last 8 hours in a server-revocable,
+  HttpOnly, SameSite=Lax cookie
   (Secure when `CALLSIGHT_PUBLIC_URL` is https, which it must be in production).
   `disallow-domain` ends that domain's sessions immediately. API keys keep working for
   scripts and integrations.
-- **Organizations and keys.** Every API key belongs to one organization and can only see and
-  create that organization's calls; another org's call returns 404. Keys are stored as
-  SHA-256 hashes and can be revoked: `python -m callsight.admin revoke-key --org acme --name alice`.
+- **Organizations and keys.** Every API key belongs to one organization. Keys are stored as
+  SHA-256 hashes, shown once, and can be revoked from *Settings → Access* or with
+  `python -m callsight.admin revoke-key --org acme --name alice`. Choose a purpose in Settings
+  or use `--purpose workspace|import|read|export` on the CLI. New keys expire after 30 days by
+  default; set `--expires-in-days` from 1 to 365. Existing keys keep working until revoked.
+  Import keys can submit calls, read keys can browse calls, export keys can download CSV, and
+  workspace keys can sign into the app. An admin is a separate role and can only be assigned to
+  a workspace key.
 - **Admins.** Admins manage access from *Settings → Access*: create and revoke API keys, remove
   sign-in domains, and make other signed-in people admins. Everyone else sees it read-only.
   Create the first admin on the server, with an admin key
   (`create-key --org acme --name alice --admin`) or an SSO email
   (`grant-admin --org acme --email alice@acme.com`). Adding a sign-in domain stays on the
-  server (`allow-domain`), because a domain decides who joins. Existing keys are members.
-  All other features are open to every member.
+  server (`allow-domain`), because a domain decides who joins. Members can review and manage
+  calls. Deleting calls, bulk re-analysis, CSV export, and audit-log access require an admin or
+  a purpose-scoped export key for CSV.
 - **Audit log.** Creating or reading a call, playing its recording, and every access change
   are recorded with who did it: `GET /v1/audit` (or *Audit log* in the UI).
-- **Recordings** are played through short-lived signed links (6 hours) because audio players
-  cannot send an API key. Set `CALLSIGHT_SECRET_KEY` so links survive restarts and work across
+- **Recordings** are played through browser sessions or 15-minute signed links because audio
+  players cannot send an API key. Signed links are tied to the issuing key and stop working when
+  it expires or is revoked. Set `CALLSIGHT_SECRET_KEY` so links survive restarts and work across
   API replicas.
 - **Settings per organization.** Competitor names to flag are kept per org on the *Settings*
   page (`GET`/`PUT /v1/settings`); `CALLSIGHT_COMPETITORS` adds names for every org.

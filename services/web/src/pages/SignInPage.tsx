@@ -45,6 +45,7 @@ export function SignInPage() {
       await signInWithKey(keyInput);
     } finally {
       setBusy(false);
+      setKeyInput("");
     }
   };
 
@@ -72,9 +73,9 @@ export function SignInPage() {
           </>
         )}
         <form onSubmit={handleSubmit}>
-          <label htmlFor="apikey">{ssoConfig.sso ? "API key" : "API key"}</label>
+          <label htmlFor="apikey">API key</label>
           <input
-            type="text"
+            type="password"
             id="apikey"
             autoComplete="off"
             spellCheck={false}
@@ -83,7 +84,7 @@ export function SignInPage() {
             onChange={(e) => setKeyInput(e.target.value)}
             autoFocus={!ssoConfig.sso}
           />
-          <p className="help">Ask your organization administrator for an API key.</p>
+          <p className="help">Use a workspace sign-in key from your administrator.</p>
           <div style={{ marginTop: 14 }}>
             <button
               className={ssoConfig.sso ? "btn" : "btn primary"}
