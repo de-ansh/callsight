@@ -17,40 +17,13 @@ describe("ReplayCue React UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("requests a one-time email link and signs into the workspace", async () => {
-    let session = false;
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  it("offers Google sign-in for invited workspace accounts", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/health") return jsonResponse({ status: "ok", version: "0.7.0" });
-      if (url === "/auth/config") return jsonResponse({ sso: false, google: false, email: true });
-      if (url === "/auth/email/request" && init?.method === "POST") {
-        return jsonResponse({ message: "If this address has access, a sign-in link will be sent." });
-      }
-      if (url === "/auth/email/verify" && init?.method === "POST") {
-        session = JSON.parse(String(init.body)).token === "abcdefghijklmnopqrstuvwxzy0123456789";
-        return session ? jsonResponse({ super_admin: false }) : jsonResponse({ detail: "Invalid link" }, 400);
-      }
+      if (url === "/auth/config") return jsonResponse({ sso: true, google: true });
       if (url === "/auth/platform-me") return jsonResponse({ detail: "Unauthorized" }, 401);
-      if (url === "/auth/me") {
-        if (!session) return jsonResponse({ detail: "Unauthorized" }, 401);
-        return jsonResponse({ actor: "user:dev@example.com", org_id: "org-1", admin: true, semantic_search: false });
-      }
-      if (url.startsWith("/v1/calls")) {
-        return jsonResponse([
-          {
-            id: "c1",
-            external_id: "acme-intro",
-            source: "text",
-            status: "done",
-            duration_s: 120,
-            created_at: "2026-12-01T10:00:00Z",
-            score: 88,
-            insight_count: 2,
-            high_count: 1,
-            medium_count: 0,
-          },
-        ]);
-      }
+      if (url === "/auth/me") return jsonResponse({ detail: "Unauthorized" }, 401);
       return jsonResponse({}, 404);
     });
 
@@ -58,18 +31,8 @@ describe("ReplayCue React UI", () => {
 
     expect(await screen.findByRole("heading", { name: "Sign in to ReplayCue" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/");
-    await userEvent.type(await screen.findByLabelText("Work email"), "dev@example.com");
-    await userEvent.click(screen.getByRole("button", { name: "Email me a sign-in link" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("If this address has access");
-
-    window.location.hash = "#/email-verify?token=abcdefghijklmnopqrstuvwxzy0123456789";
-    await userEvent.click(await screen.findByRole("button", { name: "Continue to ReplayCue" }));
-
-    expect(await screen.findByRole("heading", { name: "Calls" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "ReplayCue" })).toHaveAttribute("href", "#/overview");
-    expect(await screen.findByText("acme-intro")).toBeInTheDocument();
-    expect(screen.getByText("1 high")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalled();
+    expect(await screen.findByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/auth/login");
+    expect(screen.queryByLabelText("Work email")).not.toBeInTheDocument();
     expect(localStorage.getItem("callsight.apiKey")).toBeNull();
   });
 

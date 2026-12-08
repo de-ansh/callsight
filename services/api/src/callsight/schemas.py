@@ -88,11 +88,7 @@ class AdminGrant(BaseModel):
     email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
 
 
-class EmailLoginRequest(BaseModel):
-    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
-
-
-class EmailTokenRequest(BaseModel):
+class InvitationAcceptRequest(BaseModel):
     token: Annotated[str, StringConstraints(min_length=32, max_length=256)]
 
 

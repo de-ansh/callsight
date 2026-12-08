@@ -1,28 +1,25 @@
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { apiUrl } from "../api/client";
 import { api } from "../api/endpoints";
-import { useAuth } from "../context/AuthContext";
 
-export function EmailLinkPage({ invitation = false }: { invitation?: boolean }) {
+export function EmailLinkPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { refreshMe } = useAuth();
   const [busy, setBusy] = useState(false);
+  const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState("");
   const token = searchParams.get("token") ?? "";
 
-  async function continueWithLink() {
+  async function acceptInvite() {
     if (!token || busy) return;
     setBusy(true);
     setError("");
     try {
-      const result = invitation
-        ? await api.acceptInvitation(token)
-        : await api.verifyEmailLogin(token);
-      await refreshMe();
-      navigate(result.super_admin ? "/platform" : "/", { replace: true });
+      await api.acceptInvitation(token);
+      setAccepted(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "This link could not be used. Request a new one.");
+      setError(err instanceof Error ? err.message : "This invitation could not be accepted. Ask an administrator to resend it.");
       setBusy(false);
     }
   }
@@ -31,19 +28,25 @@ export function EmailLinkPage({ invitation = false }: { invitation?: boolean }) 
     <div className="signin-wrap">
       <section className="panel signin-card">
         <h1 style={{ textAlign: "center", fontSize: 21, marginBottom: 10 }}>
-          {invitation ? "Accept your ReplayCue invitation" : "Sign in to ReplayCue"}
+          {accepted ? "Invitation accepted" : "Accept your ReplayCue invitation"}
         </h1>
         <p className="help" style={{ textAlign: "center" }}>
-          {invitation
-            ? "Accepting will add this email address to the invited workspace."
-            : "Continue to your workspace using this one-time email link."}
+          {accepted
+            ? "Your workspace is ready. Sign in with Google using the email address this invitation was sent to."
+            : "Accept this invitation, then sign in with Google using the invited email address."}
         </p>
         {error && <p className="error" role="alert">{error}</p>}
-        {!token && <p className="error" role="alert">This link is missing its token. Request a new email link.</p>}
-        <button className="btn primary" style={{ width: "100%", marginTop: 12 }} type="button"
-          onClick={() => void continueWithLink()} disabled={!token || busy}>
-          {busy ? "Checking link…" : invitation ? "Accept invitation" : "Continue to ReplayCue"}
-        </button>
+        {!token && <p className="error" role="alert">This invitation link is missing its token. Ask an administrator to resend it.</p>}
+        {accepted ? (
+          <a className="btn primary" href={apiUrl("/auth/login")} style={{ display: "block", textAlign: "center", marginTop: 12 }}>
+            Continue with Google
+          </a>
+        ) : (
+          <button className="btn primary" style={{ width: "100%", marginTop: 12 }} type="button"
+            onClick={() => void acceptInvite()} disabled={!token || busy}>
+            {busy ? "Checking invitation…" : "Accept invitation"}
+          </button>
+        )}
         <button className="btn" style={{ width: "100%", marginTop: 8 }} type="button"
           onClick={() => navigate("/signin", { replace: true })}>
           Back to sign in

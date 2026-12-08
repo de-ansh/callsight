@@ -18,11 +18,10 @@ from fastapi.responses import RedirectResponse, Response
 
 from . import auth, store
 from .config import GOOGLE_ISSUER, Settings
-from .mailer import enabled as email_enabled
 
 log = logging.getLogger("callsight.sso")
 SESSION_KEY = "session_token"
-SESSION_HOURS = 8
+SESSION_HOURS = 24 * 2
 router = APIRouter(include_in_schema=False)
 _clients: dict[tuple[str, str], OAuth] = {}
 
@@ -72,33 +71,11 @@ def _replace_session(request: Request, conn, org_id, **identity) -> None:
     request.session[SESSION_KEY] = token
 
 
-@router.post("/auth/key", status_code=204)
-def sign_in_with_key(request: Request) -> Response:
-    settings = Settings.from_env()
-    if not settings.database_url:
-        raise HTTPException(status_code=503, detail="Browser sessions require a database")
-    if request.headers.get("x-callsight-csrf") != "1":
-        raise HTTPException(status_code=403, detail="Missing X-Callsight-CSRF header")
-    header = request.headers.get("authorization", "")
-    key = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if not key:
-        raise HTTPException(status_code=401, detail="Enter a valid workspace API key")
-    with store.connect(settings.database_url) as conn:
-        principal = auth.principal_for_key(conn, key)
-        if principal is None:
-            raise HTTPException(status_code=401, detail="Invalid, expired, or revoked API key")
-        if principal.purpose != "workspace":
-            raise HTTPException(status_code=403, detail="This integration key cannot sign in to the workspace")
-        _replace_session(request, conn, principal.org_id, key_id=principal.key_id)
-    return Response(status_code=204)
-
-
 @router.get("/auth/config")
 def config() -> dict:
     settings = Settings.from_env()
     return {
         "sso": enabled(settings), "google": settings.oidc_issuer == GOOGLE_ISSUER,
-        "email": email_enabled(settings) and bool(settings.database_url),
     }
 
 
@@ -107,7 +84,9 @@ async def login(request: Request):
     settings = Settings.from_env()
     if not enabled(settings):
         raise HTTPException(status_code=404, detail="Single sign-on is not configured")
-    return await _client(settings).authorize_redirect(request, f"{settings.public_url}/auth/callback")
+    return await _client(settings).authorize_redirect(
+        request, f"{settings.public_url}/auth/callback", prompt="select_account",
+    )
 
 
 @router.get("/auth/callback")
@@ -125,17 +104,26 @@ async def callback(request: Request):
     if not email or claims.get("email_verified") is not True:
         return _back_to_ui("Your identity provider did not confirm a verified email address.")
     with store.connect(settings.database_url) as conn:
-        org_id = auth.org_for_email(conn, email)
+        if email in settings.super_admin_emails:
+            old_workspace = request.session.get(SESSION_KEY)
+            if old_workspace:
+                auth.end_browser_session(conn, old_workspace)
+            old_platform = request.session.get("platform_session")
+            if old_platform:
+                auth.end_platform_session(conn, old_platform)
+            store.platform_audit(conn, email, "admin.sign_in", email, {"method": "google"})
+            token = auth.start_platform_session(conn, email, SESSION_HOURS)
+            request.session.clear()
+            request.session["platform_session"] = token
+            return RedirectResponse("/#/platform", status_code=303)
+        memberships = store.workspace_memberships(conn, email)
+        org_id = memberships[0]["org_id"] if len(memberships) == 1 else None
         if org_id is None:
-            memberships = store.workspace_memberships(conn, email)
-            if len(memberships) == 1:
-                org_id = memberships[0]["org_id"]
-        if org_id is None:
-            log.info("sign-in refused for %s: domain not allowed", email)
+            log.info("sign-in refused for %s: no invitation found", email)
             return _back_to_ui(
-                "This account is not allowed to sign in to a workspace. Ask an administrator for an invitation."
+                "This Google account has no workspace invitation. Ask an administrator to invite this email address."
             )
-        store.audit(conn, org_id, f"user:{email}", "user.sign_in", email)
+        store.audit(conn, org_id, f"user:{email}", "user.sign_in", email, {"method": "google"})
         _replace_session(request, conn, org_id, email=email)
     return RedirectResponse("/", status_code=303)
 

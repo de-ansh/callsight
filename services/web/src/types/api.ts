@@ -9,7 +9,6 @@ export interface HealthResponse {
 export interface AuthConfig {
   sso: boolean;
   google: boolean;
-  email: boolean;
 }
 
 export interface AuthMe {
