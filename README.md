@@ -5,7 +5,7 @@ Feed it a call, get back a summary and flagged risks (pricing objections, compet
 mentions, no next step, rep talking too much), with every insight linked to the exact
 transcript lines that support it.
 
-> **Status: v0.7.0, early.** Text and audio calls, rule-based and local-LLM analysis, a web
+> **Status: v0.8.0, early.** Text and audio calls, rule-based and local-LLM analysis, a web
 > UI, a webhook connector, API keys with per-organization separation, single sign-on with admin
 > roles, and an audit log all work and are tested. Speaker separation for mono recordings and
 > search by meaning are opt-in (see below). Zoom, Google Meet and HubSpot connectors are built but untested against the live services. It has only
