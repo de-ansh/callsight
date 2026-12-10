@@ -43,7 +43,7 @@ Ordered by what would make the existing call review workflow more useful.
 
 | Priority | Feature | What it adds |
 | --- | --- | --- |
-| Built in part | Saved searches and views | Personal views are saved in this browser and can capture text/Meaning search, processing status, source, rep, date range, tracker, and severity. Workspace-shared views remain open. |
+| Built | Saved searches and views | Personal views stay in this browser. Admins can publish and remove workspace views; every workspace member can apply them. Both support text/Meaning search, processing status, source, rep, date range, tracker, and severity. |
 | Built | Review inbox | Assign flagged calls, set follow-up dates, and mark reviews complete. Open, Assigned to me, and Reviewed queues are available from Overview and the sidebar. |
 | Built in part | Import history and retries | Track calls accepted from uploads or connectors, show processing events and failure categories, and requeue failed imports with a retained source without creating another call. Connector errors before CallSight accepts a call and refreshing expired provider links remain open. |
 | Built in part | Configurable scorecards | Workspace admins can adjust or disable existing criteria, and call details explain the points awarded. Team-level rubrics and custom criteria remain open. |
