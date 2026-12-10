@@ -11,7 +11,12 @@ from ..auth import Principal
 from ..config import Settings
 from ..deps import database_url, require_admin, require_workspace
 from ..providers import gemini_llm
-from ..schemas import AdminGrant, GeminiSettingsIn, GeminiSettingsOut, KeyCreate, OrgSettings, ScorecardUpdate
+from ..playbooks import evaluate as evaluate_playbook
+from ..schemas import (
+    AdminGrant, GeminiSettingsIn, GeminiSettingsOut, KeyCreate, OrgSettings, PlaybookPreviewRequest,
+    PlaybookUpdate, ScorecardUpdate,
+)
+from ..service import build_llm
 
 router = APIRouter(prefix="/v1", tags=["settings"])
 
@@ -62,6 +67,57 @@ def put_scorecard(body: ScorecardUpdate, principal: Principal = Depends(require_
         store.set_org_scorecard_weights(conn, principal.org_id, body.weights)
         store.audit(conn, principal.org_id, principal.actor, "settings.scorecard", details={"weights": body.weights})
     return scorecard.rubric_settings(body.weights)
+
+
+@router.get("/settings/playbook")
+def get_playbook(principal: Principal = Depends(require_workspace)) -> dict | None:
+    """Return this workspace's active custom playbook and current version number."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        return store.org_scorecard_playbook(conn, principal.org_id)
+
+
+@router.put("/settings/playbook")
+def put_playbook(body: PlaybookUpdate, principal: Principal = Depends(require_admin)) -> dict:
+    """Publish a new playbook version. Calls already scored keep their embedded old snapshot."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        saved = store.set_org_scorecard_playbook(conn, principal.org_id, body.model_dump())
+        store.audit(
+            conn, principal.org_id, principal.actor, "settings.playbook",
+            details={"name": saved["name"], "version": saved["version"],
+                     "criteria": [item["key"] for item in saved["criteria"]]},
+        )
+    return saved
+
+
+@router.delete("/settings/playbook", status_code=204)
+def delete_playbook(principal: Principal = Depends(require_admin)) -> Response:
+    """Disable the active playbook. Scored calls retain their historical result snapshots."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        version = store.clear_org_scorecard_playbook(conn, principal.org_id)
+        store.audit(conn, principal.org_id, principal.actor, "settings.playbook_remove", details={"version": version})
+    return Response(status_code=204)
+
+
+@router.post("/settings/playbook/preview")
+def preview_playbook(body: PlaybookPreviewRequest, principal: Principal = Depends(require_admin)) -> dict:
+    """Preview an unpublished playbook against one finished call without changing the call."""
+    settings = Settings.from_env()
+    with store.connect(database_url(settings)) as conn:
+        loaded = store.load_transcript(conn, principal.org_id, body.call_id)
+        if loaded is None:
+            raise HTTPException(status_code=404, detail="Call not found")
+        transcript, call = loaded
+        if call["status"] != "done":
+            raise HTTPException(status_code=409, detail="Only finished calls can be used for a preview")
+        settings = auth.settings_for_org(conn, principal.org_id, settings)
+        version = store.org_scorecard_playbook_version(conn, principal.org_id) + 1
+        store.audit(conn, principal.org_id, principal.actor, "settings.playbook_preview", str(body.call_id), {"version": version})
+    result = evaluate_playbook(
+        transcript,
+        {"name": body.name, "version": version, "criteria": [item.model_dump() for item in body.criteria]},
+        build_llm(settings),
+    )
+    return {"call_id": body.call_id, "playbook": result}
 
 
 @router.get("/access")

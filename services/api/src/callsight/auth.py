@@ -365,6 +365,7 @@ def settings_for_org(conn: psycopg.Connection, org_id: UUID, settings: Settings)
     from . import store
 
     settings = replace(settings, scorecard_weights=store.org_scorecard_weights(conn, org_id))
+    settings = replace(settings, scorecard_playbook=store.org_scorecard_playbook(conn, org_id))
     cfg = store.org_gemini_config(conn, org_id)
     key = decrypt_org_gemini_key(conn, settings, org_id)
     model = cfg.get("model") or settings.gemini_model

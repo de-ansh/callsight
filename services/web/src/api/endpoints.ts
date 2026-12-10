@@ -19,6 +19,10 @@ import type {
   ImportPage,
   HealthResponse,
   OrgSettings,
+  PlaybookSettings,
+  PlaybookPreview,
+  PlaybookReview,
+  PlaybookReviewUpdate,
   PlatformOrg,
   PlatformInvitation,
   PlatformAuditEntry,
@@ -199,6 +203,31 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ weights }),
     }),
+
+  getPlaybook: () => apiFetch<PlaybookSettings | null>("/v1/settings/playbook"),
+
+  updatePlaybook: (payload: Pick<PlaybookSettings, "name" | "criteria">) =>
+    apiFetch<PlaybookSettings>("/v1/settings/playbook", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  previewPlaybook: (payload: Pick<PlaybookSettings, "name" | "criteria"> & { call_id: string }) =>
+    apiFetch<PlaybookPreview>("/v1/settings/playbook/preview", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  updatePlaybookReview: (callId: string, criterionKey: string, payload: PlaybookReviewUpdate) =>
+    apiFetch<PlaybookReview | void>(`/v1/calls/${encodeURIComponent(callId)}/playbook-reviews/${encodeURIComponent(criterionKey)}`, {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  deletePlaybook: () => apiFetch<void>("/v1/settings/playbook", { method: "DELETE" }),
 
   getGeminiSettings: () => apiFetch<GeminiSettings>("/v1/settings/gemini"),
 
