@@ -10,6 +10,7 @@ import type {
   CallSummary,
   CommentItem,
   ConnectorsStatus,
+  ConnectorImportRejection,
   DealDetail,
   DealSummary,
   FollowUpDraft,
@@ -93,6 +94,9 @@ export const api = {
     if (status) params.set("status", status);
     return apiFetch<ImportPage>(`/v1/imports?${params}`);
   },
+
+  rejectedConnectorImports: (limit: number) =>
+    apiFetch<ConnectorImportRejection[]>(`/v1/imports/rejected-connectors?limit=${limit}`),
 
   importHistory: (id: string) =>
     apiFetch<ImportHistory>(`/v1/imports/${encodeURIComponent(id)}/history`),

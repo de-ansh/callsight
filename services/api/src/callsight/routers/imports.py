@@ -1,4 +1,4 @@
-"""Import history and retries for calls already accepted into a workspace."""
+"""Import history, retries, and authenticated connector delivery rejections."""
 
 from typing import Literal
 from uuid import UUID
@@ -23,6 +23,16 @@ def list_imports(
     with store.connect(database_url(Settings.from_env())) as conn:
         rows = store.list_imports(conn, principal.org_id, status, limit + 1, offset)
     return {"imports": rows[:limit], "has_more": len(rows) > limit}
+
+
+@router.get("/imports/rejected-connectors")
+def rejected_connectors(
+    limit: int = Query(25, ge=1, le=100),
+    principal: Principal = Depends(require_workspace),
+) -> list[dict]:
+    """List recent authenticated connector deliveries rejected before creating a call."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        return store.list_connector_import_rejections(conn, principal.org_id, limit)
 
 
 @router.get("/imports/{call_id}/history")

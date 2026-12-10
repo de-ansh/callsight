@@ -355,3 +355,10 @@ export interface ImportHistory {
   events: ImportEvent[];
   has_older: boolean;
 }
+
+export interface ConnectorImportRejection {
+  id: number;
+  source: string;
+  failure_code: "invalid_payload" | "unsafe_recording_url" | "invalid_transcript";
+  occurred_at: string;
+}
