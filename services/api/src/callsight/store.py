@@ -1012,6 +1012,8 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "SELECT id, segment_idx AS segment_id, author, author_subject, body, created_at FROM call_comments"
         " WHERE call_id = %s ORDER BY segment_idx, created_at", (call_id,),
     ).fetchall()
+    playbook = (call["stats"] or {}).get("playbook") or {}
+    reviews = list_call_playbook_reviews(conn, org_id, call_id, playbook["version"]) if playbook.get("version") else []
     return {
         "id": call["id"],
         "call_id": call["external_id"],
@@ -1026,6 +1028,7 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "talk_share": call["talk_share"],
         "summary": call["summary"],
         "stats": call["stats"],
+        "playbook_reviews": reviews,
         "insights": insights,
         "segments": segments,
         "comments": comments,
@@ -1044,6 +1047,75 @@ def set_org_scorecard_weights(conn: psycopg.Connection, org_id: UUID, weights: d
         "UPDATE orgs SET scorecard_weights = %s WHERE id = %s",
         (Jsonb(weights) if weights is not None else None, org_id),
     )
+
+
+def org_scorecard_playbook(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT scorecard_playbook, scorecard_playbook_version FROM orgs WHERE id = %s", (org_id,)
+    ).fetchone()
+    if row is None or row["scorecard_playbook"] is None:
+        return None
+    return {**row["scorecard_playbook"], "version": row["scorecard_playbook_version"]}
+
+
+def org_scorecard_playbook_version(conn: psycopg.Connection, org_id: UUID) -> int:
+    row = conn.execute("SELECT scorecard_playbook_version FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    return row["scorecard_playbook_version"] if row else 0
+
+
+def set_org_scorecard_playbook(
+    conn: psycopg.Connection, org_id: UUID, playbook: dict[str, Any],
+) -> dict[str, Any]:
+    row = conn.execute(
+        "UPDATE orgs SET scorecard_playbook = %s, scorecard_playbook_version = scorecard_playbook_version + 1"
+        " WHERE id = %s RETURNING scorecard_playbook, scorecard_playbook_version",
+        (Jsonb(playbook), org_id),
+    ).fetchone()
+    return {**row["scorecard_playbook"], "version": row["scorecard_playbook_version"]}
+
+
+def clear_org_scorecard_playbook(conn: psycopg.Connection, org_id: UUID) -> int:
+    row = conn.execute(
+        "UPDATE orgs SET scorecard_playbook = NULL, scorecard_playbook_version = scorecard_playbook_version + 1"
+        " WHERE id = %s RETURNING scorecard_playbook_version",
+        (org_id,),
+    ).fetchone()
+    return row["scorecard_playbook_version"]
+
+
+def list_call_playbook_reviews(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int,
+) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT criterion_key, rating, note, reviewed_by, updated_at FROM call_playbook_reviews"
+        " WHERE org_id = %s AND call_id = %s AND playbook_version = %s ORDER BY criterion_key",
+        (org_id, call_id, version),
+    ).fetchall()
+
+
+def save_call_playbook_review(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int, criterion_key: str,
+    rating: str, note: str, actor: str,
+) -> dict[str, Any]:
+    return conn.execute(
+        "INSERT INTO call_playbook_reviews"
+        " (org_id, call_id, playbook_version, criterion_key, rating, note, reviewed_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (call_id, playbook_version, criterion_key) DO UPDATE"
+        " SET rating = EXCLUDED.rating, note = EXCLUDED.note, reviewed_by = EXCLUDED.reviewed_by, updated_at = now()"
+        " RETURNING criterion_key, rating, note, reviewed_by, updated_at",
+        (org_id, call_id, version, criterion_key, rating, note, actor),
+    ).fetchone()
+
+
+def delete_call_playbook_review(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int, criterion_key: str,
+) -> bool:
+    return conn.execute(
+        "DELETE FROM call_playbook_reviews WHERE org_id = %s AND call_id = %s"
+        " AND playbook_version = %s AND criterion_key = %s",
+        (org_id, call_id, version, criterion_key),
+    ).rowcount == 1
 
 
 def org_gemini_config(conn: psycopg.Connection, org_id: UUID) -> dict[str, str | None]:

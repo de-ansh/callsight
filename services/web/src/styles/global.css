@@ -2038,6 +2038,257 @@ dialog.confirm-dialog .dialog-actions {
   border-bottom: 1px solid var(--line);
 }
 
+.playbook-card {
+  grid-column: 1 / -1;
+}
+
+.playbook-heading,
+.playbook-criterion-head,
+.playbook-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+}
+
+.playbook-heading h2 {
+  margin: 0 0 4px;
+}
+
+.playbook-criteria {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.playbook-criterion {
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.playbook-criterion legend {
+  padding-inline: 5px;
+  color: var(--subtle);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.playbook-criterion-head {
+  align-items: end;
+}
+
+.playbook-criterion-head > label:first-child {
+  flex: 1 1 auto;
+}
+
+.playbook-criterion-head > label:last-child {
+  flex: 0 0 84px;
+}
+
+.playbook-criterion textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.playbook-total {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 14px 0;
+}
+
+.playbook-readonly h3 {
+  margin-bottom: 4px;
+}
+
+.playbook-readonly ul {
+  padding-left: 20px;
+}
+
+.playbook-readonly li {
+  padding: 8px 0;
+}
+
+.playbook-readonly li p {
+  margin: 4px 0 0;
+  color: var(--subtle);
+}
+
+.playbook-preview {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.playbook-preview h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.playbook-preview-result {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-alt);
+}
+
+.playbook-preview-result article {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.playbook-preview-result article p {
+  margin: 4px 0;
+}
+
+.playbook-preview-result blockquote {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.playbook-result {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.playbook-result-heading,
+.playbook-result-criterion-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.playbook-result-ratings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.playbook-result-heading h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.playbook-result-score {
+  display: flex;
+  justify-content: space-between;
+  margin: 7px 0;
+  font-size: 12px;
+}
+
+.playbook-result-criteria {
+  display: grid;
+  gap: 8px;
+}
+
+.playbook-not-evaluated-list {
+  padding-left: 18px;
+  margin: 6px 0 0;
+  color: var(--subtle);
+  font-size: 11px;
+}
+
+.playbook-result-criterion {
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--panel-alt);
+}
+
+.playbook-result-criterion p {
+  margin: 4px 0;
+  font-size: 12px;
+}
+
+.playbook-rating {
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--raised);
+  color: var(--subtle);
+  font-size: 10px;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.rating-met {
+  background: var(--accent-soft);
+  color: var(--accent-light);
+}
+
+.rating-not_met {
+  background: var(--high-soft);
+  color: var(--high);
+}
+
+.rating-manager {
+  color: var(--text);
+  background: var(--medium-soft);
+}
+
+.playbook-evidence {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.playbook-evidence:hover {
+  border-color: var(--accent);
+}
+
+.playbook-evidence-action {
+  color: var(--accent-light);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.playbook-manager-review {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.playbook-manager-review label {
+  margin-top: 0;
+  font-size: 11px;
+}
+
+.playbook-manager-review select,
+.playbook-manager-review textarea {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.playbook-manager-review .row-actions {
+  align-items: center;
+  margin-top: 0;
+}
+
+.playbook-manager-review .btn {
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 11px;
+}
+
 .scorecard-setting label {
   display: flex;
   align-items: center;

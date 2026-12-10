@@ -8,6 +8,7 @@ from typing import Mapping, Sequence
 
 from .interfaces import LLM, Analyzer
 from .models import CallReport, Insight, Transcript, format_timestamp
+from .playbooks import evaluate as evaluate_playbook
 from .registry import create
 from .scorecard import scorecard
 
@@ -104,6 +105,7 @@ def analyze(
     llm: LLM | None = None,
     *,
     scorecard_weights: Mapping[str, int] | None = None,
+    scorecard_playbook: Mapping[str, object] | None = None,
 ) -> CallReport:
     insights: list[Insight] = []
     for analyzer in analyzers:
@@ -119,6 +121,10 @@ def analyze(
         except Exception:  # a failing model must not lose the rule-based results
             log.exception("LLM summary failed; using the rule-based summary")
 
+    stats = scorecard(transcript, rep, insights, weights=scorecard_weights)
+    playbook_result = evaluate_playbook(transcript, dict(scorecard_playbook) if scorecard_playbook else None, llm)
+    if playbook_result is not None:
+        stats["playbook"] = playbook_result
     return CallReport(
         call_id=transcript.call_id,
         duration_s=transcript.duration_s,
@@ -126,5 +132,5 @@ def analyze(
         talk_share=transcript.talk_share(),
         summary=summary,
         insights=insights,
-        stats=scorecard(transcript, rep, insights, weights=scorecard_weights),
+        stats=stats,
     )

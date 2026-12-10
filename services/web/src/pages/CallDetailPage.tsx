@@ -16,7 +16,7 @@ import {
 } from "../components/Icons";
 import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
-import type { CallDetail, DealSummary, InsightItem, Severity } from "../types/api";
+import type { CallDetail, DealSummary, InsightItem, PlaybookReview, Severity } from "../types/api";
 import { formatActor, fmtDate, fmtTime, money, shortId } from "../utils/format";
 import "../styles/call-detail.css";
 
@@ -27,6 +27,72 @@ const GROUPS: Array<[string, Severity[]]> = [
 ];
 
 const SPEEDS = [1, 1.25, 1.5, 2];
+
+function PlaybookReviewControl({ callId, version, criterionKey, label, review, admin }: {
+  callId: string;
+  version: number;
+  criterionKey: string;
+  label: string;
+  review?: PlaybookReview;
+  admin: boolean;
+}) {
+  const { handleAuthError } = useAuth();
+  const [rating, setRating] = useState<PlaybookReview["rating"] | "">(review?.rating ?? "");
+  const [note, setNote] = useState(review?.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setRating(review?.rating ?? "");
+    setNote(review?.note ?? "");
+  }, [review]);
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await api.updatePlaybookReview(callId, criterionKey, { version, rating: rating || null, note });
+      setMessage(result ? `Reviewed by ${result.reviewed_by}.` : "AI rating restored.");
+    } catch (err) {
+      if (!handleAuthError(err)) setError(err instanceof Error ? err.message : "Could not save the review.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!admin) return review ? <p className="meta">Manager rating: {review.rating.replaceAll("_", " ")} · {review.reviewed_by} · {fmtDate(review.updated_at)}{review.note ? ` · ${review.note}` : ""}</p> : null;
+
+  return (
+    <div className="playbook-manager-review">
+      <label>
+        Manager rating for {label}
+        <select value={rating} disabled={busy} onChange={(event) => {
+          const next = event.target.value as typeof rating;
+          setRating(next);
+          if (!next) setNote("");
+        }}>
+          <option value="">Use AI rating</option>
+          <option value="met">Met</option>
+          <option value="partially_met">Partially met</option>
+          <option value="not_met">Not met</option>
+          <option value="not_applicable">Not applicable</option>
+        </select>
+      </label>
+      <label>
+        Manager feedback {!rating && "(select a manager rating to add feedback)"}
+        <textarea value={note} maxLength={1000} rows={2} disabled={busy || !rating} onChange={(event) => setNote(event.target.value)} placeholder="Add context for the rep (optional)" />
+      </label>
+      {review && <p className="meta">Saved by {review.reviewed_by} · {fmtDate(review.updated_at)}</p>}
+      <div className="row-actions">
+        <button className="btn" type="button" disabled={busy} onClick={() => void save()}>{busy ? "Saving…" : "Save manager review"}</button>
+        {message && <span className="meta" role="status">{message}</span>}
+        {error && <span className="error" role="alert">{error}</span>}
+      </div>
+    </div>
+  );
+}
 
 function initials(name: string): string {
   const parts = name.trim().split(/[\s_-]+/).filter(Boolean);
@@ -1235,6 +1301,55 @@ export function CallDetailPage() {
                         ))}
                       </tbody>
                     </table>
+                  )}
+                  {st.playbook && (
+                    <section className="playbook-result" aria-label="Team playbook evaluation">
+                      <div className="playbook-result-heading">
+                        <h3>{st.playbook.name}</h3>
+                        <span className="meta">Version {st.playbook.version}</span>
+                      </div>
+                      {st.playbook.status === "not_evaluated" ? (
+                        <>
+                          <p className="meta" role="status">{st.playbook.reason}</p>
+                          <ul className="playbook-not-evaluated-list">
+                            {st.playbook.rubric?.map((criterion) => <li key={criterion.key}>{criterion.label} · {criterion.weight} pts</li>)}
+                          </ul>
+                        </>
+                      ) : (
+                        <>
+                          <p className="playbook-result-score">AI playbook score <strong>{st.playbook.score ?? "—"}{st.playbook.score !== null && st.playbook.score !== undefined ? "/100" : ""}</strong></p>
+                          <div className="playbook-result-criteria">
+                            {st.playbook.rubric?.map((criterion) => (
+                              <article className="playbook-result-criterion" key={criterion.key}>
+                                <div className="playbook-result-criterion-heading">
+                                  <strong>{criterion.label}</strong>
+                                  <div className="playbook-result-ratings">
+                                    <span className={`playbook-rating rating-${criterion.rating ?? "unavailable"}`}>AI: {criterion.rating?.replaceAll("_", " ") ?? "not evaluated"}</span>
+                                  </div>
+                                </div>
+                                <p>{criterion.explanation}</p>
+                                <p className="meta">{criterion.points === null ? "Not counted in score" : `${criterion.points} / ${criterion.weight} points`}</p>
+                                {criterion.evidence.map((evidence, index) => (
+                                  <button className="playbook-evidence" type="button" key={`${evidence.segment_id}-${index}`} onClick={() => jump(evidence.segment_id, evidence.start_s, true, false)}>
+                                    <span className="mono">{fmtTime(evidence.start_s)} · {evidence.speaker}</span>
+                                    <span>“{evidence.quote}”</span>
+                                    <span className="playbook-evidence-action">Jump to transcript</span>
+                                  </button>
+                                ))}
+                                <PlaybookReviewControl
+                                  callId={call.id}
+                                  version={st.playbook?.version ?? 0}
+                                  criterionKey={criterion.key}
+                                  label={criterion.label}
+                                  review={call.playbook_reviews?.find((item) => item.criterion_key === criterion.key)}
+                                  admin={me?.admin ?? false}
+                                />
+                              </article>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </section>
                   )}
                 </>
               )}

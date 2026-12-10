@@ -5,6 +5,7 @@ import { AccessCard } from "../components/settings/AccessCard";
 import { CompetitorsCard } from "../components/settings/CompetitorsCard";
 import { ConnectorsCard } from "../components/settings/ConnectorsCard";
 import { GeminiCard } from "../components/settings/GeminiCard";
+import { PlaybookCard } from "../components/settings/PlaybookCard";
 import { ReanalyzeAllCard } from "../components/settings/ReanalyzeAllCard";
 import { ScorecardCard } from "../components/settings/ScorecardCard";
 import { TrackersCard } from "../components/settings/TrackersCard";
@@ -61,6 +62,7 @@ export function SettingsPage() {
         <TrackersCard initialTrackers={settings.trackers} />
         <GeminiCard />
         <ScorecardCard />
+        <PlaybookCard />
         {me?.admin && <ReanalyzeAllCard />}
         <ConnectorsCard meetResult={meetResult} />
         <AccessCard />
