@@ -33,6 +33,14 @@ so no Zoom API credentials are stored. If a call fails with "HTTP 401" or "HTTP 
 arrived without a usable token: check the app's recording scopes and that recordings aren't
 restricted to signed-in viewers.
 
+The Imports page separates accepted calls from connector deliveries rejected before a call was
+created. Rejected deliveries are recorded only after signature verification, and only the source,
+failure category, and time are retained (never the payload or credentials). The workspace keeps up
+to 500 recent rejections for 30 days. Correct the webhook/source issue and resend the recording
+from Zoom; rejected deliveries cannot be retried from ReplayCue because no source content is stored.
+For an accepted call whose temporary recording link expired, use the failed call's guidance in
+Imports and send a fresh Zoom delivery if retrying the retained link fails.
+
 Without a transcript, a Zoom recording is one mixed audio track: everything is "Speaker 1" unless
 speaker separation is on (`CALLSIGHT_DIARIZATION=pyannote`, see the README).
 

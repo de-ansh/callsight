@@ -107,10 +107,16 @@ def webhook_env(monkeypatch):
     """Pretend FAKE_ORG exists with SECRET; validation fails before anything is stored."""
     from callsight import store
 
+    rejections = []
     monkeypatch.setenv("CALLSIGHT_DATABASE_URL", "postgresql://unused@127.0.0.1:1/x")
     monkeypatch.setattr(store, "connect", lambda url: nullcontext(None))
     monkeypatch.setattr(store, "connector_secret", lambda conn, org_id, name: SECRET if org_id == FAKE_ORG else None)
     monkeypatch.setattr(store, "org_competitors", lambda conn, org_id: ())
+    monkeypatch.setattr(
+        store, "record_connector_import_rejection",
+        lambda conn, org_id, source, failure_code: rejections.append((org_id, source, failure_code)),
+    )
+    return rejections
 
 
 def test_webhook_rejects_bad_signature(webhook_env):
@@ -124,6 +130,14 @@ def test_webhook_validates_payload(webhook_env):
     assert post({"transcript": TRANSCRIPT, "recording_url": "https://a.com/x.mp3"}).status_code == 422  # both
     assert post({"recording_url": "https://127.0.0.1/x.mp3"}).status_code == 422          # SSRF
     assert post({"transcript": 5}).status_code == 422
+    assert post({"transcript": "not a timestamped transcript"}).status_code == 422
+    assert webhook_env == [
+        (FAKE_ORG, "generic", "invalid_payload"),
+        (FAKE_ORG, "generic", "invalid_payload"),
+        (FAKE_ORG, "generic", "unsafe_recording_url"),
+        (FAKE_ORG, "generic", "invalid_payload"),
+        (FAKE_ORG, "generic", "invalid_transcript"),
+    ]
 
 
 def test_webhook_unknown_connector_or_org(webhook_env):

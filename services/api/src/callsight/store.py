@@ -125,6 +125,38 @@ def audit(
         )
 
 
+def record_connector_import_rejection(
+    conn: psycopg.Connection, org_id: UUID, source: str, failure_code: str,
+) -> None:
+    """Record only safe metadata for an authenticated connector delivery rejected before import."""
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO connector_import_rejections (org_id, source, failure_code) VALUES (%s, %s, %s)",
+            (org_id, source, failure_code),
+        )
+        conn.execute(
+            "DELETE FROM connector_import_rejections WHERE org_id = %s AND occurred_at < now() - interval '30 days'",
+            (org_id,),
+        )
+        conn.execute(
+            "DELETE FROM connector_import_rejections WHERE org_id = %s AND id NOT IN ("
+            " SELECT id FROM connector_import_rejections WHERE org_id = %s"
+            " ORDER BY occurred_at DESC, id DESC LIMIT 500)",
+            (org_id, org_id),
+        )
+
+
+def list_connector_import_rejections(
+    conn: psycopg.Connection, org_id: UUID, limit: int,
+) -> list[dict[str, Any]]:
+    """Return recent rejected deliveries for the current workspace, newest first."""
+    return conn.execute(
+        "SELECT id, source, failure_code, occurred_at FROM connector_import_rejections"
+        " WHERE org_id = %s ORDER BY occurred_at DESC, id DESC LIMIT %s",
+        (org_id, limit),
+    ).fetchall()
+
+
 def trends(conn: psycopg.Connection, org_id: UUID, days: int) -> dict[str, Any]:
     """Aggregates over finished calls created in the last `days` days, for the Trends page."""
     window = ("c.org_id = %s AND c.status = 'done' AND c.created_at >= now() - make_interval(days => %s)", (org_id, days))

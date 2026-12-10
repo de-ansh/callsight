@@ -2033,6 +2033,53 @@ dialog.confirm-dialog .dialog-actions {
   margin-top: 16px;
 }
 
+.connector-rejections {
+  margin-bottom: 16px;
+}
+
+.connector-rejections-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connector-rejections-heading h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.connector-rejections-heading .help {
+  margin: 0;
+}
+
+.connector-rejection-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.connector-rejection-list li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.connector-rejection-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.connector-rejection-list p {
+  margin: 4px 0 0;
+  color: var(--subtle);
+}
+
+.connector-rejection-footnote {
+  margin: 8px 0 0;
+}
+
 .scorecard-setting {
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
