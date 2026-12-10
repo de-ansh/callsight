@@ -214,6 +214,7 @@ describe("ReplayCue React UI", () => {
           has_more: false,
         });
       }
+      if (url.startsWith("/v1/imports/rejected-connectors?")) return jsonResponse([]);
       if (url === "/v1/imports/call-1/history") {
         return jsonResponse({
           events: [{ status: "failed", failure_code: "source_unavailable", occurred_at: "2026-12-01T10:15:00Z" }],
@@ -228,6 +229,7 @@ describe("ReplayCue React UI", () => {
     });
 
     render(<App />);
+    expect(await screen.findByText("No connector deliveries have been rejected in the last 30 days.")).toBeVisible();
     const row = await screen.findByRole("article", { name: "Renewal recording" });
     expect(within(row).getByText(/the provider refused/i)).toBeVisible();
     await userEvent.click(within(row).getByRole("button", { name: "Retry import" }));
