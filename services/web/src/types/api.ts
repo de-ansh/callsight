@@ -115,6 +115,57 @@ export interface CallStats {
   questions: number;
   switches_per_min: number;
   rubric?: RubricRow[];
+  playbook?: PlaybookEvaluation;
+}
+
+export interface PlaybookCriterionConfig {
+  key: string;
+  label: string;
+  guidance: string;
+  weight: number;
+}
+
+export interface PlaybookSettings {
+  name: string;
+  version: number;
+  criteria: PlaybookCriterionConfig[];
+}
+
+export interface PlaybookEvaluation {
+  name: string;
+  version: number;
+  status: "scored" | "not_evaluated";
+  score?: number | null;
+  reason?: string;
+  rubric?: {
+    key: string;
+    label: string;
+    guidance: string;
+    weight: number;
+    rating: "met" | "partially_met" | "not_met" | "not_applicable" | null;
+    points: number | null;
+    explanation: string;
+    evidence: EvidenceItem[];
+  }[];
+}
+
+export interface PlaybookReview {
+  criterion_key: string;
+  rating: "met" | "partially_met" | "not_met" | "not_applicable";
+  note: string;
+  reviewed_by: string;
+  updated_at: string;
+}
+
+export interface PlaybookReviewUpdate {
+  version: number;
+  rating: PlaybookReview["rating"] | null;
+  note: string;
+}
+
+export interface PlaybookPreview {
+  call_id: string;
+  playbook: PlaybookEvaluation;
 }
 
 export interface TrackerHit {
@@ -165,6 +216,7 @@ export interface CallDetail {
   talk_share: Record<string, number> | null;
   summary: string | null;
   stats: CallStats | null;
+  playbook_reviews?: PlaybookReview[];
   insights: InsightItem[];
   segments: SegmentItem[];
   comments: CommentItem[];
@@ -374,4 +426,11 @@ export interface ImportPage {
 export interface ImportHistory {
   events: ImportEvent[];
   has_older: boolean;
+}
+
+export interface ConnectorImportRejection {
+  id: number;
+  source: string;
+  failure_code: "invalid_payload" | "unsafe_recording_url" | "invalid_transcript";
+  occurred_at: string;
 }

@@ -162,6 +162,38 @@ def delete_workspace_saved_view(conn: psycopg.Connection, org_id: UUID, view_id:
     return row["name"] if row else None
 
 
+def record_connector_import_rejection(
+    conn: psycopg.Connection, org_id: UUID, source: str, failure_code: str,
+) -> None:
+    """Record only safe metadata for an authenticated connector delivery rejected before import."""
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO connector_import_rejections (org_id, source, failure_code) VALUES (%s, %s, %s)",
+            (org_id, source, failure_code),
+        )
+        conn.execute(
+            "DELETE FROM connector_import_rejections WHERE org_id = %s AND occurred_at < now() - interval '30 days'",
+            (org_id,),
+        )
+        conn.execute(
+            "DELETE FROM connector_import_rejections WHERE org_id = %s AND id NOT IN ("
+            " SELECT id FROM connector_import_rejections WHERE org_id = %s"
+            " ORDER BY occurred_at DESC, id DESC LIMIT 500)",
+            (org_id, org_id),
+        )
+
+
+def list_connector_import_rejections(
+    conn: psycopg.Connection, org_id: UUID, limit: int,
+) -> list[dict[str, Any]]:
+    """Return recent rejected deliveries for the current workspace, newest first."""
+    return conn.execute(
+        "SELECT id, source, failure_code, occurred_at FROM connector_import_rejections"
+        " WHERE org_id = %s ORDER BY occurred_at DESC, id DESC LIMIT %s",
+        (org_id, limit),
+    ).fetchall()
+
+
 def trends(conn: psycopg.Connection, org_id: UUID, days: int) -> dict[str, Any]:
     """Aggregates over finished calls created in the last `days` days, for the Trends page."""
     window = ("c.org_id = %s AND c.status = 'done' AND c.created_at >= now() - make_interval(days => %s)", (org_id, days))
@@ -1049,6 +1081,8 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "SELECT id, segment_idx AS segment_id, author, author_subject, body, created_at FROM call_comments"
         " WHERE call_id = %s ORDER BY segment_idx, created_at", (call_id,),
     ).fetchall()
+    playbook = (call["stats"] or {}).get("playbook") or {}
+    reviews = list_call_playbook_reviews(conn, org_id, call_id, playbook["version"]) if playbook.get("version") else []
     return {
         "id": call["id"],
         "call_id": call["external_id"],
@@ -1063,6 +1097,7 @@ def get_call(conn: psycopg.Connection, org_id: UUID, call_id: UUID) -> dict[str,
         "talk_share": call["talk_share"],
         "summary": call["summary"],
         "stats": call["stats"],
+        "playbook_reviews": reviews,
         "insights": insights,
         "segments": segments,
         "comments": comments,
@@ -1081,6 +1116,75 @@ def set_org_scorecard_weights(conn: psycopg.Connection, org_id: UUID, weights: d
         "UPDATE orgs SET scorecard_weights = %s WHERE id = %s",
         (Jsonb(weights) if weights is not None else None, org_id),
     )
+
+
+def org_scorecard_playbook(conn: psycopg.Connection, org_id: UUID) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT scorecard_playbook, scorecard_playbook_version FROM orgs WHERE id = %s", (org_id,)
+    ).fetchone()
+    if row is None or row["scorecard_playbook"] is None:
+        return None
+    return {**row["scorecard_playbook"], "version": row["scorecard_playbook_version"]}
+
+
+def org_scorecard_playbook_version(conn: psycopg.Connection, org_id: UUID) -> int:
+    row = conn.execute("SELECT scorecard_playbook_version FROM orgs WHERE id = %s", (org_id,)).fetchone()
+    return row["scorecard_playbook_version"] if row else 0
+
+
+def set_org_scorecard_playbook(
+    conn: psycopg.Connection, org_id: UUID, playbook: dict[str, Any],
+) -> dict[str, Any]:
+    row = conn.execute(
+        "UPDATE orgs SET scorecard_playbook = %s, scorecard_playbook_version = scorecard_playbook_version + 1"
+        " WHERE id = %s RETURNING scorecard_playbook, scorecard_playbook_version",
+        (Jsonb(playbook), org_id),
+    ).fetchone()
+    return {**row["scorecard_playbook"], "version": row["scorecard_playbook_version"]}
+
+
+def clear_org_scorecard_playbook(conn: psycopg.Connection, org_id: UUID) -> int:
+    row = conn.execute(
+        "UPDATE orgs SET scorecard_playbook = NULL, scorecard_playbook_version = scorecard_playbook_version + 1"
+        " WHERE id = %s RETURNING scorecard_playbook_version",
+        (org_id,),
+    ).fetchone()
+    return row["scorecard_playbook_version"]
+
+
+def list_call_playbook_reviews(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int,
+) -> list[dict[str, Any]]:
+    return conn.execute(
+        "SELECT criterion_key, rating, note, reviewed_by, updated_at FROM call_playbook_reviews"
+        " WHERE org_id = %s AND call_id = %s AND playbook_version = %s ORDER BY criterion_key",
+        (org_id, call_id, version),
+    ).fetchall()
+
+
+def save_call_playbook_review(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int, criterion_key: str,
+    rating: str, note: str, actor: str,
+) -> dict[str, Any]:
+    return conn.execute(
+        "INSERT INTO call_playbook_reviews"
+        " (org_id, call_id, playbook_version, criterion_key, rating, note, reviewed_by)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (call_id, playbook_version, criterion_key) DO UPDATE"
+        " SET rating = EXCLUDED.rating, note = EXCLUDED.note, reviewed_by = EXCLUDED.reviewed_by, updated_at = now()"
+        " RETURNING criterion_key, rating, note, reviewed_by, updated_at",
+        (org_id, call_id, version, criterion_key, rating, note, actor),
+    ).fetchone()
+
+
+def delete_call_playbook_review(
+    conn: psycopg.Connection, org_id: UUID, call_id: UUID, version: int, criterion_key: str,
+) -> bool:
+    return conn.execute(
+        "DELETE FROM call_playbook_reviews WHERE org_id = %s AND call_id = %s"
+        " AND playbook_version = %s AND criterion_key = %s",
+        (org_id, call_id, version, criterion_key),
+    ).rowcount == 1
 
 
 def org_gemini_config(conn: psycopg.Connection, org_id: UUID) -> dict[str, str | None]:

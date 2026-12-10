@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/endpoints";
 import { StatusTag } from "../components/StatusTag";
 import { useAuth } from "../context/AuthContext";
-import type { CallImport, CallStatus, ImportHistory, ImportPage } from "../types/api";
+import type { CallImport, CallStatus, ConnectorImportRejection, ImportHistory, ImportPage } from "../types/api";
 import { fmtDate, shortId } from "../utils/format";
 
 const PAGE_SIZE = 25;
@@ -20,6 +20,21 @@ const FAILURES: Record<string, string> = {
   source_unavailable: "The provider refused the download or the link expired. If a retry fails, import a fresh recording.",
   transcription: "Could not transcribe the recording. Check that the file plays and contains speech.",
   analysis: "The transcript could not be analyzed. Retry after checking that the analysis service is available.",
+};
+
+const REJECTION_DETAILS: Record<ConnectorImportRejection["failure_code"], { title: string; guidance: string }> = {
+  invalid_payload: {
+    title: "Connector payload could not be read",
+    guidance: "Check the provider webhook format and resend the delivery after correcting it.",
+  },
+  unsafe_recording_url: {
+    title: "Recording URL was blocked",
+    guidance: "Use a public HTTPS recording link that does not resolve to a private or local network address, then resend it.",
+  },
+  invalid_transcript: {
+    title: "Transcript could not be parsed",
+    guidance: "Check the transcript format and that it contains timestamped speaker lines, then resend it.",
+  },
 };
 
 function failureText(code: string | null): string {
@@ -122,6 +137,7 @@ export function ImportsPage() {
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<ImportPage | null>(null);
+  const [rejections, setRejections] = useState<ConnectorImportRejection[] | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -130,13 +146,17 @@ export function ImportsPage() {
     let poll: number | undefined;
     async function load() {
       try {
-        const result = await api.imports(status, PAGE_SIZE, page * PAGE_SIZE);
+        const [result, rejected] = await Promise.all([
+          api.imports(status, PAGE_SIZE, page * PAGE_SIZE),
+          api.rejectedConnectorImports(25),
+        ]);
         if (!active) return;
         if (page > 0 && !result.imports.length) {
           setPage((previous) => previous - 1);
           return;
         }
         setData(result);
+        setRejections(rejected);
         setError("");
         if (result.imports.some((item) => item.status === "queued" || item.status === "processing")) {
           poll = window.setTimeout(() => void load(), 4000);
@@ -182,6 +202,36 @@ export function ImportsPage() {
         <Link to="/settings">Connector settings</Link>
       </div>
       {notice && <p className="review-notice" role="status">{notice}</p>}
+      {error ? null : !rejections ? (
+        <p className="meta" role="status">Loading connector delivery history…</p>
+      ) : (
+        <section className="panel connector-rejections" aria-labelledby="connector-rejections-title">
+          <div className="connector-rejections-heading">
+            <div>
+              <h2 id="connector-rejections-title">Deliveries rejected before import</h2>
+              <p className="help">These authenticated connector deliveries did not create a call. Fix the source issue and resend the call from its provider.</p>
+            </div>
+            {rejections.length > 0 && <span className="status st-failed">{rejections.length} recent</span>}
+          </div>
+          {rejections.length ? (
+            <ul className="connector-rejection-list">
+              {rejections.map((item) => {
+                const detail = REJECTION_DETAILS[item.failure_code];
+                return (
+                  <li key={item.id}>
+                    <div className="connector-rejection-meta">
+                      <strong>{detail.title}</strong>
+                      <span className="meta">{item.source.replaceAll("_", " ")} · <time dateTime={item.occurred_at}>{fmtDate(item.occurred_at)}</time></span>
+                    </div>
+                    <p>{detail.guidance}</p>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : <p className="meta connector-rejection-footnote">No connector deliveries have been rejected in the last 30 days.</p>}
+          <p className="meta connector-rejection-footnote">Only the connector, failure category, and time are retained. Delivery content and secrets are not stored here.</p>
+        </section>
+      )}
       {error ? <p className="error" role="alert">{error}</p> : !data ? (
         <p className="meta" role="status">Loading imports…</p>
       ) : (

@@ -109,6 +109,44 @@ class SharedSavedViewCreate(BaseModel):
     filters: SavedViewFilters
 
 
+class PlaybookCriterion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    guidance: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=700)]
+    weight: Annotated[int, Field(strict=True, ge=1, le=100)]
+
+
+class PlaybookUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    criteria: list[PlaybookCriterion] = Field(min_length=1, max_length=12)
+
+    @field_validator("criteria")
+    @classmethod
+    def validate_criteria(cls, criteria: list[PlaybookCriterion]) -> list[PlaybookCriterion]:
+        keys = [item.key for item in criteria]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Playbook criterion keys must be unique")
+        if sum(item.weight for item in criteria) != 100:
+            raise ValueError("Playbook criterion weights must add up to 100")
+        return criteria
+
+
+class PlaybookPreviewRequest(PlaybookUpdate):
+    call_id: UUID
+
+
+class PlaybookReviewUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Annotated[int, Field(strict=True, ge=1)]
+    rating: Literal["met", "partially_met", "not_met", "not_applicable"] | None
+    note: Annotated[str, StringConstraints(max_length=1000)] = ""
+
+
 class KeyCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     admin: bool = False  # legacy API clients; scoped keys never get this flag

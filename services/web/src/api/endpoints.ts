@@ -10,6 +10,7 @@ import type {
   CallSummary,
   CommentItem,
   ConnectorsStatus,
+  ConnectorImportRejection,
   DealDetail,
   DealSummary,
   FollowUpDraft,
@@ -18,6 +19,10 @@ import type {
   ImportPage,
   HealthResponse,
   OrgSettings,
+  PlaybookSettings,
+  PlaybookPreview,
+  PlaybookReview,
+  PlaybookReviewUpdate,
   PlatformOrg,
   PlatformInvitation,
   PlatformAuditEntry,
@@ -107,6 +112,9 @@ export const api = {
     if (status) params.set("status", status);
     return apiFetch<ImportPage>(`/v1/imports?${params}`);
   },
+
+  rejectedConnectorImports: (limit: number) =>
+    apiFetch<ConnectorImportRejection[]>(`/v1/imports/rejected-connectors?limit=${limit}`),
 
   importHistory: (id: string) =>
     apiFetch<ImportHistory>(`/v1/imports/${encodeURIComponent(id)}/history`),
@@ -209,6 +217,31 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify({ weights }),
     }),
+
+  getPlaybook: () => apiFetch<PlaybookSettings | null>("/v1/settings/playbook"),
+
+  updatePlaybook: (payload: Pick<PlaybookSettings, "name" | "criteria">) =>
+    apiFetch<PlaybookSettings>("/v1/settings/playbook", {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  previewPlaybook: (payload: Pick<PlaybookSettings, "name" | "criteria"> & { call_id: string }) =>
+    apiFetch<PlaybookPreview>("/v1/settings/playbook/preview", {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  updatePlaybookReview: (callId: string, criterionKey: string, payload: PlaybookReviewUpdate) =>
+    apiFetch<PlaybookReview | void>(`/v1/calls/${encodeURIComponent(callId)}/playbook-reviews/${encodeURIComponent(criterionKey)}`, {
+      method: "PUT",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    }),
+
+  deletePlaybook: () => apiFetch<void>("/v1/settings/playbook", { method: "DELETE" }),
 
   getGeminiSettings: () => apiFetch<GeminiSettings>("/v1/settings/gemini"),
 

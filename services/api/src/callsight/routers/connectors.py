@@ -42,6 +42,8 @@ async def connector_webhook(org_id: UUID, name: str, request: Request) -> dict:
     except Unauthorized as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except ValueError as exc:
+        with store.connect(db_url) as conn:
+            store.record_connector_import_rejection(conn, org_id, name, "invalid_payload")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if inbound.reply is not None:
         return inbound.reply
@@ -51,6 +53,8 @@ async def connector_webhook(org_id: UUID, name: str, request: Request) -> dict:
         try:
             remote.check_url(inbound.recording_url)  # reject internal URLs now; the worker checks again
         except remote.UnsafeURL as exc:
+            with store.connect(db_url) as conn:
+                store.record_connector_import_rejection(conn, org_id, name, "unsafe_recording_url")
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         new_id = uuid4()
         with store.connect(db_url) as conn:
@@ -64,6 +68,8 @@ async def connector_webhook(org_id: UUID, name: str, request: Request) -> dict:
             inbound.transcript, call_id=inbound.external_id, settings=settings, extra_competitors=competitors
         )
     except ValueError as exc:
+        with store.connect(db_url) as conn:
+            store.record_connector_import_rejection(conn, org_id, name, "invalid_transcript")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     with store.connect(db_url) as conn:
         call_id = store.save_call(conn, org_id, transcript, report, source=name)

@@ -21,7 +21,7 @@ from ..config import Settings
 from ..deps import database_url, hubspot_token, require_admin, require_export, require_ingest, require_key, require_read, require_workspace
 from ..models import Transcript
 from ..recordings import AUDIO_TYPES
-from ..schemas import AnalyzeRequest, CallDeal, CommentIn, SpeakerUpdate
+from ..schemas import AnalyzeRequest, CallDeal, CommentIn, PlaybookReviewUpdate, SpeakerUpdate
 from ..service import analyze_text_with_transcript, analyze_transcript
 
 router = APIRouter(prefix="/v1", tags=["calls"])
@@ -267,6 +267,40 @@ def get_call(call_id: UUID, principal: Principal = Depends(require_read)) -> dic
                 call_id, principal.org_id, principal.subject, settings.secret_key,
             )
     return call
+
+
+@router.put("/calls/{call_id}/playbook-reviews/{criterion_key}")
+def review_playbook_criterion(
+    call_id: UUID,
+    criterion_key: str,
+    body: PlaybookReviewUpdate,
+    principal: Principal = Depends(require_admin),
+) -> dict:
+    """Managers can correct one criterion for the exact playbook version scored on this call."""
+    with store.connect(database_url(Settings.from_env())) as conn:
+        call = store.get_call(conn, principal.org_id, call_id)
+        if call is None:
+            raise HTTPException(status_code=404, detail="Call not found")
+        evaluation = (call.get("stats") or {}).get("playbook") or {}
+        version = evaluation.get("version")
+        if not version:
+            raise HTTPException(status_code=409, detail="This call has no playbook evaluation")
+        if body.version != version:
+            raise HTTPException(status_code=409, detail="The playbook version changed; reload the call before reviewing")
+        criteria = evaluation.get("rubric") or []
+        if criterion_key not in {item.get("key") for item in criteria}:
+            raise HTTPException(status_code=404, detail="Criterion not found on this call")
+        if body.rating is None:
+            store.delete_call_playbook_review(conn, principal.org_id, call_id, version, criterion_key)
+            store.audit(conn, principal.org_id, principal.actor, "call.playbook_review_remove", str(call_id),
+                        {"criterion": criterion_key, "version": version})
+            return Response(status_code=204)
+        review = store.save_call_playbook_review(
+            conn, principal.org_id, call_id, version, criterion_key, body.rating, body.note.strip(), principal.actor,
+        )
+        store.audit(conn, principal.org_id, principal.actor, "call.playbook_review", str(call_id),
+                    {"criterion": criterion_key, "rating": body.rating, "version": version})
+    return review
 
 
 @router.get("/calls/{call_id}/follow-up")
